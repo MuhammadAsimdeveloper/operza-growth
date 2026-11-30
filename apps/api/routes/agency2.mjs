@@ -10,9 +10,15 @@ import { createAgencyGovernanceRepository } from '../../../packages/db/lib/agenc
 import {
   BUILTIN_ROLE_TEMPLATES,
   PERMISSION_CATALOG,
+  ALL_PERMISSIONS,
   computeOnboardingProgress,
   getPermissionsForRole
 } from '../../../packages/platform-core/src/agency-governance-2-0.mjs';
+import {
+  ACCESS_SCOPES,
+  evaluateDataAccess,
+  isPlatformAdminActor
+} from '../../../packages/platform-core/src/security/route-authz.mjs';
 
 const govRepo = createAgencyGovernanceRepository();
 
@@ -418,6 +424,227 @@ export async function handleAgency2Routes(req, res, ctx) {
           onboardingState: agency.onboardingState
         })
       });
+      return true;
+    }
+  }
+
+  // 8. Zero-Trust Access Management (Overview, Grants, Exclusions, Revocations, Preview)
+  if (subPath.startsWith('/access-management')) {
+    const amSub = subPath.replace(/^\/access-management/, '') || '/';
+    state.accessPolicies = state.accessPolicies || [];
+    const agencyMembers = (state.memberships || []).filter(m => m.agencyId === agency.id);
+    const agencyUsers = agencyMembers.map(m => {
+      const u = (state.users || []).find(usr => usr.id === m.userId) || {};
+      return { id: m.userId, name: u.name || m.userId, email: u.email || '', status: u.status || 'active', role: m.role, membershipStatus: m.status || 'active', locationIds: m.locationIds || [] };
+    });
+    const agencyPolicies = state.accessPolicies.filter(p => p.agencyId === agency.id);
+    const activePolicies = agencyPolicies.filter(p => !p.revokedAt && (!p.expiresAt || Date.parse(p.expiresAt) > Date.now()));
+
+    if (method === 'GET' && amSub === '/overview') {
+      if (!requireAdminOrPerm(actor, 'agency:users:manage')) {
+        sendJson(res, 403, { error: 'Forbidden: access management requires admin authority', code: 'FORBIDDEN' });
+        return true;
+      }
+      const excludedUserIds = new Set(activePolicies.filter(p => p.effect === 'deny').map(p => p.subjectId));
+      const agencyWideUserIds = new Set(activePolicies.filter(p => p.effect === 'allow' && p.dataScope === 'agency' && p.subjectId).map(p => p.subjectId));
+      const hasAllActiveAgencyGrant = activePolicies.some(p => p.effect === 'allow' && p.subjectType === 'all_active_users' && p.dataScope === 'agency');
+      const overview = {
+        totalUsers: agencyUsers.length,
+        activeUsers: agencyUsers.filter(u => u.status === 'active' && u.membershipStatus === 'active').length,
+        restrictedUsers: excludedUserIds.size,
+        suspendedUsers: agencyUsers.filter(u => u.status !== 'active' || u.membershipStatus !== 'active').length,
+        agencyWideUsers: hasAllActiveAgencyGrant ? Math.max(0, agencyUsers.length - excludedUserIds.size) : agencyWideUserIds.size,
+        locationScopedUsers: agencyUsers.filter(u => Array.isArray(u.locationIds) && u.locationIds.length > 0).length,
+        pendingInvitations: (state.invitations || []).filter(i => i.agencyId === agency.id && i.status === 'pending').length,
+        activePoliciesCount: activePolicies.length
+      };
+      sendJson(res, 200, { overview, members: agencyUsers, policies: agencyPolicies });
+      return true;
+    }
+
+    if (method === 'POST' && amSub === '/grants') {
+      if (callerRole !== 'owner' && callerRole !== 'admin') {
+        sendJson(res, 403, { error: 'Only agency owner or admin may grant access policies', code: 'FORBIDDEN' });
+        return true;
+      }
+      const body = (await readBody(req)) || {};
+      const { module = 'crm', permission, dataScope = 'own', targetType = 'user', userIds = [], locationIds = [], expiresAt = null, reason = '' } = body;
+      if (!permission || (permission !== '*' && !ALL_PERMISSIONS.includes(permission))) {
+        sendJson(res, 400, { error: 'Invalid or unrecognized permission', code: 'INVALID_PERMISSION' });
+        return true;
+      }
+      if (!ACCESS_SCOPES.includes(dataScope)) {
+        sendJson(res, 400, { error: 'Invalid dataScope', code: 'INVALID_DATA_SCOPE' });
+        return true;
+      }
+      if (body.isPlatformAdmin || permission === 'platform:admin') {
+        sendJson(res, 403, { error: 'Cannot grant platform-admin privilege from agency scope', code: 'ESCALATION_FORBIDDEN' });
+        return true;
+      }
+      if (targetType === 'user') {
+        if (!Array.isArray(userIds) || userIds.length === 0 || userIds.length > 500) {
+          sendJson(res, 400, { error: 'userIds must be a non-empty array (max 500)', code: 'INVALID_TARGET_USERS' });
+          return true;
+        }
+        const agencyUserIdSet = new Set(agencyUsers.map(u => u.id));
+        for (const uid of userIds) {
+          if (!agencyUserIdSet.has(uid)) {
+            sendJson(res, 403, { error: 'Cannot grant access to user outside your agency', code: 'CROSS_TENANT_USER_FORBIDDEN' });
+            return true;
+          }
+        }
+      }
+      if (expiresAt && Number.isNaN(Date.parse(expiresAt))) {
+        sendJson(res, 400, { error: 'Invalid expiresAt timestamp', code: 'INVALID_EXPIRY' });
+        return true;
+      }
+
+      const created = [];
+      const subjects = targetType === 'all_active_users' ? [null] : userIds;
+      for (const sid of subjects) {
+        const policy = {
+          id: randomUUID(),
+          agencyId: agency.id,
+          subjectType: targetType === 'all_active_users' ? 'all_active_users' : 'user',
+          subjectId: sid,
+          module: String(module).toLowerCase(),
+          permission,
+          dataScope,
+          locationIds: Array.isArray(locationIds) ? locationIds : [],
+          effect: 'allow',
+          expiresAt: expiresAt || null,
+          grantedBy: actorId,
+          revokedAt: null,
+          revokedBy: null,
+          reason: String(reason || '').slice(0, 200),
+          createdAt: new Date().toISOString()
+        };
+        state.accessPolicies.push(policy);
+        created.push(policy);
+      }
+      await saveState?.();
+      auditLog?.('agency.access_policy.granted', actor, { count: created.length, module, permission, dataScope, targetType });
+      sendJson(res, 201, { policies: created });
+      return true;
+    }
+
+    if (method === 'POST' && amSub === '/exclusions') {
+      if (callerRole !== 'owner' && callerRole !== 'admin') {
+        sendJson(res, 403, { error: 'Only agency owner or admin may exclude users', code: 'FORBIDDEN' });
+        return true;
+      }
+      const body = (await readBody(req)) || {};
+      const { userIds = [], module = '*', permission = '*', reason = 'Explicit admin exclusion' } = body;
+      const agencyUserIdSet = new Set(agencyUsers.map(u => u.id));
+      if (!Array.isArray(userIds) || userIds.length === 0) {
+        sendJson(res, 400, { error: 'userIds array required', code: 'INVALID_TARGET_USERS' });
+        return true;
+      }
+      for (const uid of userIds) {
+        if (!agencyUserIdSet.has(uid)) {
+          sendJson(res, 403, { error: 'Cannot exclude user outside your agency', code: 'CROSS_TENANT_USER_FORBIDDEN' });
+          return true;
+        }
+        const targetMember = agencyMembers.find(m => m.userId === uid);
+        if (targetMember?.role === 'owner' && callerRole !== 'owner') {
+          sendJson(res, 403, { error: 'Admin cannot exclude agency owner', code: 'OWNER_PROTECTION' });
+          return true;
+        }
+      }
+      const created = [];
+      for (const uid of userIds) {
+        const policy = {
+          id: randomUUID(),
+          agencyId: agency.id,
+          subjectType: 'exclusion',
+          subjectId: uid,
+          module: String(module).toLowerCase(),
+          permission,
+          dataScope: 'none',
+          locationIds: [],
+          effect: 'deny',
+          expiresAt: null,
+          grantedBy: actorId,
+          revokedAt: null,
+          revokedBy: null,
+          reason: String(reason || '').slice(0, 200),
+          createdAt: new Date().toISOString()
+        };
+        state.accessPolicies.push(policy);
+        created.push(policy);
+      }
+      await saveState?.();
+      auditLog?.('agency.access_policy.excluded', actor, { userIds, module, permission });
+      sendJson(res, 201, { exclusions: created });
+      return true;
+    }
+
+    if (method === 'POST' && amSub === '/revoke') {
+      if (callerRole !== 'owner' && callerRole !== 'admin') {
+        sendJson(res, 403, { error: 'Only agency owner or admin may revoke access', code: 'FORBIDDEN' });
+        return true;
+      }
+      const body = (await readBody(req)) || {};
+      const { policyIds = [], userIds = [], module = null, offboardUserId = null } = body;
+      const nowIso = new Date().toISOString();
+      let revokedCount = 0;
+
+      if (offboardUserId) {
+        const targetMember = agencyMembers.find(m => m.userId === offboardUserId);
+        if (!targetMember) {
+          sendJson(res, 404, { error: 'Member not found in agency', code: 'MEMBER_NOT_FOUND' });
+          return true;
+        }
+        if (targetMember.role === 'owner') {
+          sendJson(res, 403, { error: 'Cannot offboard agency owner', code: 'OWNER_PROTECTION' });
+          return true;
+        }
+        targetMember.status = 'revoked';
+        targetMember.revokedAt = nowIso;
+        for (const sess of (state.sessions || [])) {
+          if (sess.userId === offboardUserId && (!sess.agencyId || sess.agencyId === agency.id)) {
+            sess.revokedAt = nowIso;
+          }
+        }
+      }
+
+      for (const p of agencyPolicies) {
+        if (p.revokedAt) continue;
+        const matchPolicy = Array.isArray(policyIds) && policyIds.includes(p.id);
+        const matchUser = (Array.isArray(userIds) && userIds.includes(p.subjectId)) || (offboardUserId && p.subjectId === offboardUserId);
+        const matchMod = module && p.module === String(module).toLowerCase();
+        if (matchPolicy || matchUser || matchMod) {
+          p.revokedAt = nowIso;
+          p.revokedBy = actorId;
+          revokedCount++;
+        }
+      }
+      await saveState?.();
+      auditLog?.('agency.access_policy.revoked', actor, { revokedCount, offboardUserId, module });
+      sendJson(res, 200, { success: true, revokedCount, offboardUserId: offboardUserId || null });
+      return true;
+    }
+
+    if (method === 'GET' && amSub === '/preview') {
+      if (!requireAdminOrPerm(actor, 'agency:users:manage')) {
+        sendJson(res, 403, { error: 'Forbidden', code: 'FORBIDDEN' });
+        return true;
+      }
+      const targetUserId = queryUrl.searchParams.get('userId');
+      const targetModule = queryUrl.searchParams.get('module') || 'crm';
+      const targetMember = agencyMembers.find(m => m.userId === targetUserId);
+      if (!targetMember) {
+        sendJson(res, 404, { error: 'Member not found in agency' });
+        return true;
+      }
+      const targetUser = (state.users || []).find(u => u.id === targetUserId) || { id: targetUserId, status: 'active' };
+      const simulatedActor = { user: targetUser, membership: targetMember, locations: targetMember.locationIds || [] };
+      const perms = PERMISSION_CATALOG[targetModule] || ALL_PERMISSIONS.slice(0, 6);
+      const preview = perms.map(perm => ({
+        permission: perm,
+        ...evaluateDataAccess({ actor: simulatedActor, permission: perm, module: targetModule, policies: agencyPolicies })
+      }));
+      sendJson(res, 200, { userId: targetUserId, module: targetModule, role: targetMember.role, preview });
       return true;
     }
   }

@@ -15,6 +15,11 @@
 import { parseAndValidateCsvImport, exportContactsToCsv } from '../../../packages/platform-core/src/csv-transfer.mjs';
 import { createContactsRepository } from '../../../packages/db/lib/contacts-repository.mjs';
 import { runInTenantTx } from '../../../packages/db/lib/tenant-tx.mjs';
+import {
+  checkActorPermission,
+  evaluateDataAccess,
+  filterRecordsByAccessPolicy
+} from '../../../packages/platform-core/src/security/route-authz.mjs';
 
 const contactsRepo = createContactsRepository();
 
@@ -69,11 +74,36 @@ export async function handleContactsRoutes(req, res, ctx) {
     return true;
   }
 
+  function requirePerm(perm) {
+    if (!checkActorPermission(actor, perm)) {
+      sendJson(res, 403, { error: `Forbidden: missing permission '${perm}'`, code: 'FORBIDDEN' });
+      return false;
+    }
+    return true;
+  }
+
+  function getPolicies() {
+    return (state?.accessPolicies || []).filter(p => p.agencyId === agency?.id);
+  }
+
+  function checkRecordAccess(perm, resource) {
+    const decision = evaluateDataAccess({
+      actor,
+      permission: perm,
+      module: 'crm',
+      resource,
+      policies: getPolicies(),
+      locationId: activeLocation?.id
+    });
+    return decision;
+  }
+
   // ─────────────────────────────────────────────────────────────────────────
   // 1. Bulk Tag Contacts: POST /api/crm/contacts/bulk-tag
   // ─────────────────────────────────────────────────────────────────────────
   if (method === 'POST' && pathname === '/api/crm/contacts/bulk-tag') {
     if (!requireTenantContext()) return true;
+    if (!requirePerm('contacts:write')) return true;
     const body = await readBody(req);
     const { contactIds, tag } = body;
     if (!Array.isArray(contactIds) || !tag) {
@@ -112,6 +142,7 @@ export async function handleContactsRoutes(req, res, ctx) {
   // ─────────────────────────────────────────────────────────────────────────
   if (method === 'POST' && pathname === '/api/crm/contacts/import') {
     if (!requireTenantContext()) return true;
+    if (!requirePerm('contacts:write')) return true;
     const body = await readBody(req);
     const csvText = body.csv || body.data || '';
     if (!csvText) {
@@ -219,6 +250,7 @@ export async function handleContactsRoutes(req, res, ctx) {
   // ─────────────────────────────────────────────────────────────────────────
   if ((method === 'GET' || method === 'POST') && pathname === '/api/crm/contacts/export-csv') {
     if (!requireTenantContext()) return true;
+    if (!requirePerm('contacts:read')) return true;
     let tenantContacts = [];
     if (pgPool) {
       const listRes = await runInTenantTx(pgPool, tenantCtx, async (tx) => {
@@ -231,6 +263,14 @@ export async function handleContactsRoutes(req, res, ctx) {
         c => c.agencyId === agency.id && c.locationId === activeLocation.id
       );
     }
+    tenantContacts = filterRecordsByAccessPolicy({
+      actor,
+      permission: 'contacts:read',
+      module: 'crm',
+      records: tenantContacts,
+      policies: getPolicies(),
+      locationId: activeLocation?.id
+    });
 
     const csvOutput = exportContactsToCsv({ contacts: tenantContacts });
     res.writeHead(200, {
@@ -246,6 +286,7 @@ export async function handleContactsRoutes(req, res, ctx) {
   // ─────────────────────────────────────────────────────────────────────────
   if (method === 'POST' && pathname === '/api/crm/contacts/merge') {
     if (!requireTenantContext()) return true;
+    if (!requirePerm('contacts:write')) return true;
     const body = await readBody(req);
     const { primaryId, mergeIds } = body;
     if (!primaryId || !Array.isArray(mergeIds) || mergeIds.length === 0) {
@@ -427,6 +468,7 @@ export async function handleContactsRoutes(req, res, ctx) {
   // ─────────────────────────────────────────────────────────────────────────
   if (method === 'GET' && pathname === '/api/crm/contacts') {
     if (!requireTenantContext()) return true;
+    if (!requirePerm('contacts:read')) return true;
     let result = null;
 
     if (pgPool) {
@@ -491,10 +533,18 @@ export async function handleContactsRoutes(req, res, ctx) {
       };
     }
 
+    const scopedData = filterRecordsByAccessPolicy({
+      actor,
+      permission: 'contacts:read',
+      module: 'crm',
+      records: result.data,
+      policies: getPolicies(),
+      locationId: activeLocation?.id
+    });
     return sendJson(res, 200, {
-      data: result.data,
-      pagination: result.pagination,
-      length: result.data.length
+      data: scopedData,
+      pagination: { ...result.pagination, total: scopedData.length },
+      length: scopedData.length
     });
   }
 
@@ -504,6 +554,7 @@ export async function handleContactsRoutes(req, res, ctx) {
   const singleContactMatch = pathname.match(/^\/api\/crm\/contacts\/([a-zA-Z0-9_-]+)$/);
   if (method === 'GET' && singleContactMatch) {
     if (!requireTenantContext()) return true;
+    if (!requirePerm('contacts:read')) return true;
     const contactId = singleContactMatch[1];
     let contact = null;
 
@@ -521,6 +572,10 @@ export async function handleContactsRoutes(req, res, ctx) {
     if (!contact) {
       return sendJson(res, 404, { error: 'Record not found' });
     }
+    const access = checkRecordAccess('contacts:read', contact);
+    if (!access.allowed) {
+      return sendJson(res, 403, { error: 'Access denied to this contact record', code: access.reasonCode });
+    }
     return sendJson(res, 200, contact);
   }
 
@@ -529,6 +584,7 @@ export async function handleContactsRoutes(req, res, ctx) {
   // ─────────────────────────────────────────────────────────────────────────
   if (method === 'POST' && pathname === '/api/crm/contacts') {
     if (!requireTenantContext()) return true;
+    if (!requirePerm('contacts:create')) return true;
     const body = await readBody(req);
 
     // Schema validation for required fields
@@ -536,16 +592,22 @@ export async function handleContactsRoutes(req, res, ctx) {
       return sendJson(res, 400, { error: "Field 'firstName' is required for contacts" });
     }
 
-    // Security: Prevent client from injecting or overriding tenant context IDs
+    // Security: Prevent client from injecting or overriding tenant/owner context IDs
     const assignedId = (typeof body.id === 'string' && body.id.trim()) ? body.id.trim() : randomUUID();
+    const actorUserId = actor?.user?.id || actor?.keyId || 'system';
     delete body.id;
     delete body.agencyId;
     delete body.locationId;
+    delete body.createdBy;
+    const scopeCheck = evaluateDataAccess({ actor, permission: 'contacts:create', module: 'crm', policies: getPolicies(), locationId: activeLocation?.id });
+    if (scopeCheck.effectiveScope !== 'agency') {
+      delete body.ownerUserId;
+    }
 
     let newRecord = null;
     if (pgPool) {
       newRecord = await runInTenantTx(pgPool, tenantCtx, async (tx) => {
-        return contactsRepo.create(tx, { ...body, id: assignedId });
+        return contactsRepo.create(tx, { ...body, id: assignedId, ownerUserId: body.ownerUserId || actorUserId, createdBy: actorUserId });
       });
     } else {
       newRecord = {
@@ -553,6 +615,8 @@ export async function handleContactsRoutes(req, res, ctx) {
         id: assignedId,
         agencyId: agency.id,
         locationId: activeLocation.id,
+        ownerUserId: body.ownerUserId || actorUserId,
+        createdBy: actorUserId,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString()
       };
@@ -603,6 +667,7 @@ export async function handleContactsRoutes(req, res, ctx) {
   // ─────────────────────────────────────────────────────────────────────────
   if (method === 'PUT' && singleContactMatch) {
     if (!requireTenantContext()) return true;
+    if (!requirePerm('contacts:write')) return true;
     const contactId = singleContactMatch[1];
     const body = await readBody(req);
 
@@ -611,6 +676,11 @@ export async function handleContactsRoutes(req, res, ctx) {
     delete body.agencyId;
     delete body.locationId;
     delete body.createdAt;
+    delete body.createdBy;
+    const putScope = evaluateDataAccess({ actor, permission: 'contacts:write', module: 'crm', policies: getPolicies(), locationId: activeLocation?.id });
+    if (putScope.effectiveScope !== 'agency') {
+      delete body.ownerUserId;
+    }
 
     let updated = null;
     let previousRecord = null;
@@ -621,6 +691,10 @@ export async function handleContactsRoutes(req, res, ctx) {
       });
       if (!previousRecord) {
         return sendJson(res, 404, { error: 'Record not found' });
+      }
+      const access = checkRecordAccess('contacts:write', previousRecord);
+      if (!access.allowed) {
+        return sendJson(res, 403, { error: 'Access denied to update this contact', code: access.reasonCode });
       }
 
       updated = await runInTenantTx(pgPool, tenantCtx, async (tx) => {
@@ -633,6 +707,10 @@ export async function handleContactsRoutes(req, res, ctx) {
       );
       if (index === -1) {
         return sendJson(res, 404, { error: 'Record not found' });
+      }
+      const access = checkRecordAccess('contacts:write', state.records.contacts[index]);
+      if (!access.allowed) {
+        return sendJson(res, 403, { error: 'Access denied to update this contact', code: access.reasonCode });
       }
 
       previousRecord = { ...state.records.contacts[index] };
@@ -689,15 +767,18 @@ export async function handleContactsRoutes(req, res, ctx) {
   // ─────────────────────────────────────────────────────────────────────────
   if (method === 'DELETE' && singleContactMatch) {
     if (!requireTenantContext()) return true;
+    if (!requirePerm('contacts:archive')) return true;
     const contactId = singleContactMatch[1];
     let deleted = null;
 
     if (pgPool) {
+      const existing = await runInTenantTx(pgPool, tenantCtx, async (tx) => contactsRepo.getById(tx, contactId));
+      if (!existing) return sendJson(res, 404, { error: 'Record not found' });
+      const access = checkRecordAccess('contacts:archive', existing);
+      if (!access.allowed) return sendJson(res, 403, { error: 'Access denied to delete this contact', code: access.reasonCode });
       deleted = await runInTenantTx(pgPool, tenantCtx, async (tx) => {
-        const item = await contactsRepo.getById(tx, contactId);
-        if (!item) return null;
         await contactsRepo.delete(tx, contactId);
-        return item;
+        return existing;
       });
     } else {
       state.records.contacts = state.records.contacts || [];
@@ -705,6 +786,8 @@ export async function handleContactsRoutes(req, res, ctx) {
         r => r.id === contactId && r.agencyId === agency.id && (!r.locationId || !activeLocation || r.locationId === activeLocation.id)
       );
       if (index >= 0) {
+        const access = checkRecordAccess('contacts:archive', state.records.contacts[index]);
+        if (!access.allowed) return sendJson(res, 403, { error: 'Access denied to delete this contact', code: access.reasonCode });
         deleted = state.records.contacts.splice(index, 1)[0];
         await saveState();
       }

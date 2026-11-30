@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { api } from '../lib/api';
 import { Badge, EmptyState } from './ui';
 
-type GovTab = 'workspace' | 'locations' | 'team' | 'roles' | 'security' | 'onboarding';
+type GovTab = 'workspace' | 'locations' | 'team' | 'roles' | 'access' | 'security' | 'onboarding';
 
 export function AgencyGovernance2Panel() {
   const [tab, setTab] = useState<GovTab>('workspace');
@@ -29,10 +29,20 @@ export function AgencyGovernance2Panel() {
   const [inviteRole, setInviteRole] = useState('member');
   const [customRoleName, setCustomRoleName] = useState('');
   const [customRoleScope, setCustomRoleScope] = useState<'location' | 'agency'>('location');
+  const [accessOverview, setAccessOverview] = useState<any | null>(null);
+  const [accessPolicies, setAccessPolicies] = useState<any[]>([]);
+  const [accessMembers, setAccessMembers] = useState<any[]>([]);
+  const [grantModule, setGrantModule] = useState('crm');
+  const [grantPermission, setGrantPermission] = useState('contacts:read');
+  const [grantScope, setGrantScope] = useState<'own' | 'assigned' | 'team' | 'location' | 'agency' | 'none'>('agency');
+  const [grantTargetType, setGrantTargetType] = useState<'all_active_users' | 'user'>('all_active_users');
+  const [grantUserId, setGrantUserId] = useState('');
+  const [previewUserId, setPreviewUserId] = useState('');
+  const [previewRows, setPreviewRows] = useState<any[]>([]);
 
   const loadAll = async () => {
     try {
-      const [wsRes, locRes, teamRes, invRes, roleRes, sessRes, onbRes] = await Promise.all([
+      const [wsRes, locRes, teamRes, invRes, roleRes, sessRes, onbRes, accRes] = await Promise.all([
         api.agency2.getWorkspace(),
         api.agency2.listLocations(),
         api.agency2.listTeam(),
@@ -40,6 +50,7 @@ export function AgencyGovernance2Panel() {
         api.agency2.listRoles(),
         api.agency2.listSessions().catch(() => ({ sessions: [], mfaNotice: '' })),
         api.agency2.getOnboarding(),
+        api.agency2.getAccessOverview().catch(() => ({ overview: null, members: [], policies: [] })),
       ]);
       setWorkspace(wsRes.workspace);
       setLocations(locRes.locations || []);
@@ -49,6 +60,9 @@ export function AgencyGovernance2Panel() {
       setSessions(sessRes.sessions || []);
       setMfaNotice(sessRes.mfaNotice || '');
       setOnboarding(onbRes.onboarding);
+      setAccessOverview(accRes.overview || null);
+      setAccessMembers(accRes.members || []);
+      setAccessPolicies(accRes.policies || []);
     } catch (err: any) {
       setFeedback({ tone: 'red', text: err?.message || 'Failed to load agency governance data.' });
     }
@@ -144,6 +158,7 @@ export function AgencyGovernance2Panel() {
           ['locations', `Locations (${locations.length})`],
           ['team', `Team & Invites (${members.length})`],
           ['roles', `Roles (${rolesData.builtinRoles.length + rolesData.customRoles.length})`],
+          ['access', 'Access Management'],
           ['security', `Security (${sessions.length})`],
           ['onboarding', `Setup (${onboarding?.percent ?? 0}%)`],
         ] as Array<[GovTab, string]>).map(([id, label]) => (
@@ -346,6 +361,152 @@ export function AgencyGovernance2Panel() {
               </div>
             ))}
           </div>
+        </div>
+      )}
+
+      {tab === 'access' && (
+        <div className="stack" style={{ gap: 12 }}>
+          {accessOverview && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 8 }}>
+              <div style={{ padding: 8, border: '1px solid var(--border)', borderRadius: 6, fontSize: 12 }}>
+                <div className="cell-sub">Total Users</div>
+                <strong>{accessOverview.totalUsers}</strong>
+              </div>
+              <div style={{ padding: 8, border: '1px solid var(--border)', borderRadius: 6, fontSize: 12 }}>
+                <div className="cell-sub">Active Users</div>
+                <strong>{accessOverview.activeUsers}</strong>
+              </div>
+              <div style={{ padding: 8, border: '1px solid var(--border)', borderRadius: 6, fontSize: 12 }}>
+                <div className="cell-sub">Restricted / Excluded</div>
+                <strong>{accessOverview.restrictedUsers}</strong>
+              </div>
+              <div style={{ padding: 8, border: '1px solid var(--border)', borderRadius: 6, fontSize: 12 }}>
+                <div className="cell-sub">Agency-Wide Access</div>
+                <strong>{accessOverview.agencyWideUsers}</strong>
+              </div>
+              <div style={{ padding: 8, border: '1px solid var(--border)', borderRadius: 6, fontSize: 12 }}>
+                <div className="cell-sub">Active Policies</div>
+                <strong>{accessOverview.activePoliciesCount}</strong>
+              </div>
+            </div>
+          )}
+
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <select aria-label="Grant module" className="input" value={grantModule} onChange={e => setGrantModule(e.target.value)}>
+              <option value="crm">CRM</option>
+              <option value="support">Support</option>
+              <option value="commerce">Commerce</option>
+              <option value="workflows">Workflows</option>
+              <option value="analytics">Analytics</option>
+            </select>
+            <select aria-label="Grant permission" className="input" value={grantPermission} onChange={e => setGrantPermission(e.target.value)}>
+              <option value="contacts:read">contacts:read</option>
+              <option value="contacts:write">contacts:write</option>
+              <option value="opportunities:manage">opportunities:manage</option>
+              <option value="conversations:read">conversations:read</option>
+              <option value="billing:read">billing:read</option>
+              <option value="reports:read">reports:read</option>
+            </select>
+            <select aria-label="Grant scope" className="input" value={grantScope} onChange={e => setGrantScope(e.target.value as any)}>
+              <option value="own">Own Records</option>
+              <option value="assigned">Assigned Records</option>
+              <option value="team">Team Scope</option>
+              <option value="location">Location Scope</option>
+              <option value="agency">Agency-Wide</option>
+              <option value="none">None</option>
+            </select>
+            <select aria-label="Grant target" className="input" value={grantTargetType} onChange={e => setGrantTargetType(e.target.value as any)}>
+              <option value="all_active_users">All Active Members</option>
+              <option value="user">Specific User</option>
+            </select>
+            {grantTargetType === 'user' && (
+              <select aria-label="Target user" className="input" value={grantUserId} onChange={e => setGrantUserId(e.target.value)}>
+                <option value="">Select user...</option>
+                {accessMembers.map(m => <option key={m.id} value={m.id}>{m.email || m.name}</option>)}
+              </select>
+            )}
+            <button
+              type="button"
+              className="btn btn--sm btn--primary"
+              disabled={busy || (grantTargetType === 'user' && !grantUserId)}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  await api.agency2.grantAccessPolicy({
+                    module: grantModule,
+                    permission: grantPermission,
+                    dataScope: grantScope,
+                    targetType: grantTargetType,
+                    userIds: grantTargetType === 'user' ? [grantUserId] : undefined,
+                  });
+                  setFeedback({ tone: 'green', text: 'Zero-Trust access policy granted and audited.' });
+                  await loadAll();
+                } catch (err: any) {
+                  setFeedback({ tone: 'red', text: err?.message || 'Failed to grant access policy.' });
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              Grant Access
+            </button>
+          </div>
+
+          <div className="stack" style={{ gap: 6 }}>
+            <div style={{ fontSize: 12, fontWeight: 600 }}>Active & Historical Policies ({accessPolicies.length})</div>
+            {accessPolicies.length === 0 ? (
+              <EmptyState title="Default Zero-Trust (Own Scope)" text="No explicit agency-wide or user grants configured. Standard members only see records they own or are assigned." />
+            ) : (
+              accessPolicies.map(p => (
+                <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: 8, border: '1px solid var(--border)', borderRadius: 6, fontSize: 12 }}>
+                  <span>
+                    <strong>{p.effect === 'deny' ? 'DENY' : 'ALLOW'}</strong> · {p.module}:{p.permission} · scope=<strong>{p.dataScope}</strong> · {p.subjectType}{p.subjectId ? ` (${p.subjectId.slice(0, 8)})` : ''}
+                  </span>
+                  {!p.revokedAt ? (
+                    <button
+                      type="button"
+                      className="btn btn--xs"
+                      onClick={async () => {
+                        await api.agency2.revokeAccessPolicies({ policyIds: [p.id] });
+                        await loadAll();
+                      }}
+                    >
+                      Revoke
+                    </button>
+                  ) : (
+                    <Badge tone="default">Revoked</Badge>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <select aria-label="Preview user" className="input" value={previewUserId} onChange={e => setPreviewUserId(e.target.value)}>
+              <option value="">Preview effective access for user...</option>
+              {accessMembers.map(m => <option key={m.id} value={m.id}>{m.email || m.name} ({m.role})</option>)}
+            </select>
+            <button
+              type="button"
+              className="btn btn--xs"
+              disabled={!previewUserId}
+              onClick={async () => {
+                const res = await api.agency2.previewUserAccess(previewUserId, grantModule);
+                setPreviewRows(res.preview || []);
+              }}
+            >
+              Preview Access
+            </button>
+          </div>
+          {previewRows.length > 0 && (
+            <div className="stack" style={{ gap: 4 }}>
+              {previewRows.map(pr => (
+                <div key={pr.permission} style={{ fontSize: 12, padding: 6, border: '1px solid var(--border)', borderRadius: 4 }}>
+                  {pr.permission}: <strong>{pr.decision.toUpperCase()}</strong> (scope={pr.effectiveScope}, reason={pr.reasonCode})
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

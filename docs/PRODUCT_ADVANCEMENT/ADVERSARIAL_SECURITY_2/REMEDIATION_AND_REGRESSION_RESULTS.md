@@ -1,0 +1,7 @@
+# Remediation & Regression Results
+
+| Finding ID | Severity | Module | Root Cause | Repair Implemented | Regression Test | Status |
+| --- | --- | --- | --- | --- | --- | --- |
+| **F-24-01** | **High** | `apps/api/routes/contacts.mjs` | `bulk-tag`, `import`, `export-csv`, `merge`, and CRUD endpoints lacked `checkActorPermission` and user-level ownership checks | Added `requirePerm(...)`, `ownerUserId`/`createdBy` stamping, BOPLA stripping, and `evaluateDataAccess`/`filterRecordsByAccessPolicy` | `stage24-zero-trust-adversarial.test.mjs` + `test-e2e.mjs` (116/116) | **Fixed & Verified** |
+| **F-24-02** | **High** | `packages/platform-core/src/security/route-authz.mjs` & `packages/db/migrations/055_zero_trust_access_policies.sql` | No unified Zero-Trust data-scope engine (`own`, `assigned`, `team`, `location`, `agency`, `none`) with explicit user exclusions & expiry | Implemented `evaluateDataAccess`, `filterRecordsByAccessPolicy`, and Migration `055` (`FORCE RLS`) | `stage24-zero-trust-adversarial.test.mjs` (3/3 pass) | **Fixed & Verified** |
+| **F-24-03** | **Medium** | `apps/api/routes/agency2.mjs` & `AgencyGovernance2Panel.tsx` | Missing admin UI & API for granular grant/exclusion/revocation/offboarding & access preview | Added `/api/agency/v2/access-management/*` and `Access Management` tab | `stage24-zero-trust-adversarial.test.mjs` + `stage24_playwright.mjs` | **Fixed & Verified** |

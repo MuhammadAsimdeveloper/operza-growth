@@ -303,6 +303,15 @@ export const api = {
     getOnboarding: () => request<{ onboarding: any }>('/api/agency/v2/onboarding'),
     updateOnboarding: (data: { completedSteps?: string[]; dismissed?: boolean }) =>
       request<{ onboarding: any }>('/api/agency/v2/onboarding', { method: 'PATCH', body: JSON.stringify(data) }),
+    getAccessOverview: () => request<{ overview: any; members: any[]; policies: any[] }>('/api/agency/v2/access-management/overview'),
+    grantAccessPolicy: (data: { module: string; permission: string; dataScope: string; targetType: 'user' | 'all_active_users'; userIds?: string[]; expiresAt?: string | null; reason?: string }) =>
+      request<{ policies: any[] }>('/api/agency/v2/access-management/grants', { method: 'POST', body: JSON.stringify(data) }),
+    excludeAccessUsers: (data: { userIds: string[]; module?: string; permission?: string; reason?: string }) =>
+      request<{ exclusions: any[] }>('/api/agency/v2/access-management/exclusions', { method: 'POST', body: JSON.stringify(data) }),
+    revokeAccessPolicies: (data: { policyIds?: string[]; userIds?: string[]; module?: string; offboardUserId?: string }) =>
+      request<any>('/api/agency/v2/access-management/revoke', { method: 'POST', body: JSON.stringify(data) }),
+    previewUserAccess: (userId: string, moduleName = 'crm') =>
+      request<{ userId: string; module: string; role: string; preview: any[] }>(`/api/agency/v2/access-management/preview?userId=${encodeURIComponent(userId)}&module=${encodeURIComponent(moduleName)}`),
   },
   notifications: {
     list: () => request<{ data: any[] }>('/api/notifications'),
