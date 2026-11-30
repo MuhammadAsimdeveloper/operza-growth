@@ -6,15 +6,16 @@
 
 import { runInTenantTx } from '../../../packages/db/lib/tenant-tx.mjs';
 import { createTasksRepository } from '../../../packages/db/lib/tasks-repository.mjs';
+import {
+  checkActorPermission,
+  evaluateDataAccess,
+  filterRecordsByAccessPolicy
+} from '../../../packages/platform-core/src/security/route-authz.mjs';
 
 const tasksRepo = createTasksRepository();
 
 function checkScope(actor, requiredScope, alternativeScopes = []) {
-  if (!actor || !actor.apiKey) return true;
-  const scopes = actor.scopes || [];
-  if (scopes.includes('*') || scopes.includes('all')) return true;
-  if (scopes.includes(requiredScope)) return true;
-  return alternativeScopes.some(alt => scopes.includes(alt));
+  return checkActorPermission(actor, requiredScope, alternativeScopes);
 }
 
 function stripTenantFields(body) {
@@ -58,9 +59,14 @@ export async function handleTasksRoutes(req, res, ctx) {
     ? null
     : pathname.replace(/^\/api\/(?:crm\/)?tasks\//, '').trim();
 
+  const getPolicies = () => (state?.accessPolicies || []).filter(p => p.agencyId === agencyId);
+  const checkTaskAccess = (perm, resource) => evaluateDataAccess({
+    actor, permission: perm, module: 'crm', resource, policies: getPolicies(), locationId
+  });
+
   if (method === 'GET' && !taskId) {
-    if (!checkScope(actor, 'tasks:read', ['crm:read'])) {
-      sendJson(res, 403, { error: 'Insufficient API key scope (tasks:read required)' });
+    if (!checkScope(actor, 'tasks:read', ['contacts:read'])) {
+      sendJson(res, 403, { error: 'Forbidden: tasks:read required', code: 'FORBIDDEN' });
       return true;
     }
     const status = queryUrl.searchParams.get('status') || null;
@@ -69,17 +75,23 @@ export async function handleTasksRoutes(req, res, ctx) {
     const assignedTo = queryUrl.searchParams.get('assignedTo') || null;
 
     if (pgPool) {
-      const rows = await runInTenantTx(pgPool, { agencyId, locationId, actorId }, tx =>
+      const rawRows = await runInTenantTx(pgPool, { agencyId, locationId, actorId }, tx =>
         tasksRepo.listTasks(tx, { agencyId, locationId, status, contactId, opportunityId, assignedTo })
       );
+      const rows = filterRecordsByAccessPolicy({ actor, permission: 'tasks:read', module: 'crm', records: rawRows, policies: getPolicies(), locationId });
       sendJson(res, 200, { data: rows, tasks: rows, total: rows.length });
       return true;
     }
 
     state.records.tasks = state.records.tasks || [];
-    let rows = state.records.tasks.filter(
-      t => t.agencyId === agencyId && (!locationId || t.locationId === locationId)
-    );
+    let rows = filterRecordsByAccessPolicy({
+      actor,
+      permission: 'tasks:read',
+      module: 'crm',
+      records: state.records.tasks.filter(t => t.agencyId === agencyId && (!locationId || t.locationId === locationId)),
+      policies: getPolicies(),
+      locationId
+    });
     if (status) rows = rows.filter(t => t.status === status);
     if (contactId) rows = rows.filter(t => t.contactId === contactId);
     if (opportunityId) rows = rows.filter(t => t.opportunityId === opportunityId);
@@ -89,20 +101,39 @@ export async function handleTasksRoutes(req, res, ctx) {
   }
 
   if (method === 'POST' && !taskId) {
-    if (!checkScope(actor, 'tasks:write', ['crm:write'])) {
-      sendJson(res, 403, { error: 'Insufficient API key scope (tasks:write required)' });
+    if (!checkScope(actor, 'tasks:write', ['contacts:write'])) {
+      sendJson(res, 403, { error: 'Forbidden: tasks:write required', code: 'FORBIDDEN' });
       return true;
     }
     const body = stripTenantFields(await readBody(req));
+    delete body.createdBy;
+    const scopeCheck = evaluateDataAccess({ actor, permission: 'tasks:write', module: 'crm', policies: getPolicies(), locationId });
+    if (scopeCheck.effectiveScope !== 'agency') {
+      delete body.ownerUserId;
+    }
     if (!body.title || !String(body.title).trim()) {
       sendJson(res, 400, { error: 'Task title is required' });
       return true;
+    }
+    if (!pgPool && body.contactId) {
+      const parentContact = (state.records?.contacts || []).find(c => c.id === body.contactId && c.agencyId === agencyId);
+      if (parentContact && !checkTaskAccess('contacts:read', parentContact).allowed) {
+        sendJson(res, 403, { error: 'Access denied to referenced contact', code: 'FORBIDDEN' });
+        return true;
+      }
+    }
+    if (!pgPool && body.opportunityId) {
+      const parentOpp = (state.records?.opportunities || []).find(o => o.id === body.opportunityId && o.agencyId === agencyId);
+      if (parentOpp && !checkTaskAccess('opportunities:read', parentOpp).allowed) {
+        sendJson(res, 403, { error: 'Access denied to referenced opportunity', code: 'FORBIDDEN' });
+        return true;
+      }
     }
 
     let created;
     if (pgPool) {
       created = await runInTenantTx(pgPool, { agencyId, locationId, actorId }, tx =>
-        tasksRepo.createTask(tx, { ...body, agencyId, locationId })
+        tasksRepo.createTask(tx, { ...body, agencyId, locationId, ownerUserId: body.ownerUserId || actorId, createdBy: actorId })
       );
     } else {
       state.records.tasks = state.records.tasks || [];
@@ -110,6 +141,8 @@ export async function handleTasksRoutes(req, res, ctx) {
         id: randomUUID(),
         agencyId,
         locationId,
+        ownerUserId: body.ownerUserId || actorId,
+        createdBy: actorId,
         title: String(body.title).trim(),
         notes: body.notes || '',
         contactId: body.contactId || null,
@@ -133,8 +166,8 @@ export async function handleTasksRoutes(req, res, ctx) {
   }
 
   if (method === 'GET' && taskId) {
-    if (!checkScope(actor, 'tasks:read', ['crm:read'])) {
-      sendJson(res, 403, { error: 'Insufficient API key scope (tasks:read required)' });
+    if (!checkScope(actor, 'tasks:read', ['contacts:read'])) {
+      sendJson(res, 403, { error: 'Forbidden: tasks:read required', code: 'FORBIDDEN' });
       return true;
     }
     const found = pgPool
@@ -146,18 +179,34 @@ export async function handleTasksRoutes(req, res, ctx) {
       sendJson(res, 404, { error: 'Task not found' });
       return true;
     }
+    const access = checkTaskAccess('tasks:read', found);
+    if (!access.allowed) {
+      sendJson(res, 403, { error: 'Access denied to this task', code: access.reasonCode });
+      return true;
+    }
     sendJson(res, 200, found);
     return true;
   }
 
   if ((method === 'PUT' || method === 'PATCH') && taskId) {
-    if (!checkScope(actor, 'tasks:write', ['crm:write'])) {
-      sendJson(res, 403, { error: 'Insufficient API key scope (tasks:write required)' });
+    if (!checkScope(actor, 'tasks:write', ['contacts:write'])) {
+      sendJson(res, 403, { error: 'Forbidden: tasks:write required', code: 'FORBIDDEN' });
       return true;
     }
     const body = stripTenantFields(await readBody(req));
+    delete body.createdBy;
+    const putScope = evaluateDataAccess({ actor, permission: 'tasks:write', module: 'crm', policies: getPolicies(), locationId });
+    if (putScope.effectiveScope !== 'agency') {
+      delete body.ownerUserId;
+    }
     let updated;
     if (pgPool) {
+      const existing = await runInTenantTx(pgPool, { agencyId, locationId, actorId }, tx =>
+        tasksRepo.getTask(tx, { agencyId, locationId, id: taskId })
+      );
+      if (!existing) { sendJson(res, 404, { error: 'Task not found' }); return true; }
+      const access = checkTaskAccess('tasks:write', existing);
+      if (!access.allowed) { sendJson(res, 403, { error: 'Access denied to update this task', code: access.reasonCode }); return true; }
       updated = await runInTenantTx(pgPool, { agencyId, locationId, actorId }, tx =>
         tasksRepo.updateTask(tx, { agencyId, locationId, id: taskId, patch: body })
       );
@@ -166,6 +215,8 @@ export async function handleTasksRoutes(req, res, ctx) {
         t => t.id === taskId && t.agencyId === agencyId && (!locationId || t.locationId === locationId)
       );
       if (task) {
+        const access = checkTaskAccess('tasks:write', task);
+        if (!access.allowed) { sendJson(res, 403, { error: 'Access denied to update this task', code: access.reasonCode }); return true; }
         if (body.title) task.title = String(body.title).trim();
         if (body.notes !== undefined) task.notes = body.notes;
         if (body.assignedTo !== undefined) task.assignedTo = body.assignedTo;
@@ -191,12 +242,18 @@ export async function handleTasksRoutes(req, res, ctx) {
   }
 
   if (method === 'DELETE' && taskId) {
-    if (!checkScope(actor, 'tasks:write', ['crm:write'])) {
-      sendJson(res, 403, { error: 'Insufficient API key scope (tasks:write required)' });
+    if (!checkScope(actor, 'tasks:write', ['contacts:write'])) {
+      sendJson(res, 403, { error: 'Forbidden: tasks:write required', code: 'FORBIDDEN' });
       return true;
     }
     let deleted = false;
     if (pgPool) {
+      const existing = await runInTenantTx(pgPool, { agencyId, locationId, actorId }, tx =>
+        tasksRepo.getTask(tx, { agencyId, locationId, id: taskId })
+      );
+      if (!existing) { sendJson(res, 404, { error: 'Task not found' }); return true; }
+      const access = checkTaskAccess('tasks:write', existing);
+      if (!access.allowed) { sendJson(res, 403, { error: 'Access denied to delete this task', code: access.reasonCode }); return true; }
       deleted = await runInTenantTx(pgPool, { agencyId, locationId, actorId }, tx =>
         tasksRepo.deleteTask(tx, { agencyId, locationId, id: taskId })
       );
@@ -206,6 +263,8 @@ export async function handleTasksRoutes(req, res, ctx) {
         t => t.id === taskId && t.agencyId === agencyId && (!locationId || t.locationId === locationId)
       );
       if (idx !== -1) {
+        const access = checkTaskAccess('tasks:write', state.records.tasks[idx]);
+        if (!access.allowed) { sendJson(res, 403, { error: 'Access denied to delete this task', code: access.reasonCode }); return true; }
         state.records.tasks.splice(idx, 1);
         await saveState();
         deleted = true;

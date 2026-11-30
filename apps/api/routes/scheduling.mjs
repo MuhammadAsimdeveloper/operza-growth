@@ -27,23 +27,12 @@ import {
   signOAuthState,
   verifyOAuthState
 } from '../../../packages/platform-core/src/calendar-sync.mjs';
+import { checkActorPermission } from '../../../packages/platform-core/src/security/route-authz.mjs';
 
 const schedulingRepo = createSchedulingRepository();
 
-/**
- * Checks whether an actor API key possesses the required scope.
- *
- * @param {any} actor
- * @param {string} requiredScope
- * @param {string[]} [alternativeScopes]
- * @returns {boolean}
- */
 function checkScope(actor, requiredScope, alternativeScopes = []) {
-  if (!actor || !actor.apiKey) return true;
-  const scopes = actor.scopes || [];
-  if (scopes.includes('*') || scopes.includes('all')) return true;
-  if (scopes.includes(requiredScope)) return true;
-  return alternativeScopes.some(alt => scopes.includes(alt));
+  return checkActorPermission(actor, requiredScope, alternativeScopes);
 }
 
 /**

@@ -22,23 +22,12 @@ import { createActionInvocation, getWorkflowActionDefinition } from '../../../pa
 import { createPendingApproval, resolvePendingApproval } from '../../../packages/workflow-engine/src/approval-lifecycle.mjs';
 import { produceWorkflowResumeEvent } from '../../../packages/platform-core/src/outbox-producer.mjs';
 import { handleWorkflows2Routes } from './workflows2.mjs';
+import { checkActorPermission } from '../../../packages/platform-core/src/security/route-authz.mjs';
 
 const workflowsRepo = createWorkflowsRepository();
 
-/**
- * Checks whether an actor API key possesses the required scope.
- *
- * @param {any} actor
- * @param {string} requiredScope
- * @param {string[]} [alternativeScopes]
- * @returns {boolean}
- */
 function checkScope(actor, requiredScope, alternativeScopes = []) {
-  if (!actor || !actor.apiKey) return true;
-  const scopes = actor.scopes || [];
-  if (scopes.includes('*') || scopes.includes('all')) return true;
-  if (scopes.includes(requiredScope)) return true;
-  return alternativeScopes.some(alt => scopes.includes(alt));
+  return checkActorPermission(actor, requiredScope, alternativeScopes);
 }
 
 function safeSha256(data) {

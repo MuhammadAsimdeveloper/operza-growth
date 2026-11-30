@@ -81,9 +81,11 @@ export function checkActorPermission(actor, requiredPerm, alternativePerms = [])
   const candidates = [requiredPerm, ...(Array.isArray(alternativePerms) ? alternativePerms : [])].filter(Boolean);
   for (const perm of candidates) {
     if (hasPermission(granted, perm)) return true;
-    const equivalents = LEGACY_SCOPE_EQUIVALENTS[perm];
-    if (equivalents && equivalents.some(eq => hasPermission(granted, eq))) {
-      return true;
+    if (!actor.apiKey) {
+      const equivalents = LEGACY_SCOPE_EQUIVALENTS[perm];
+      if (equivalents && equivalents.some(eq => hasPermission(granted, eq))) {
+        return true;
+      }
     }
   }
   return false;

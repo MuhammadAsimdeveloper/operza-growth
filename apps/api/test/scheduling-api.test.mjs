@@ -72,7 +72,7 @@ test('Scheduling API — Comprehensive HTTP contract, validation & public bookin
     saveState: async () => {},
     auditLog: () => {},
     broadcast: () => {},
-    actor: { user: { id: 'user-1' } },
+    actor: { user: { id: 'user-1', role: 'owner' } },
     agency: { id: agencyId, name: 'Main Agency' },
     activeLocation: { id: locationId, name: 'Primary Location' },
     pgPool: null, // Test in-memory / zero-config mode

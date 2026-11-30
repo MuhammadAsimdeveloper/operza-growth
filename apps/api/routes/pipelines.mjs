@@ -10,15 +10,12 @@
 import { randomUUID } from 'node:crypto';
 import { createPipelinesRepository } from '../../../packages/db/lib/pipelines-repository.mjs';
 import { runInTenantTx } from '../../../packages/db/lib/tenant-tx.mjs';
+import { checkActorPermission } from '../../../packages/platform-core/src/security/route-authz.mjs';
 
 const pipelinesRepo = createPipelinesRepository();
 
 function checkScope(actor, requiredScope, alternativeScopes = []) {
-  if (!actor || !actor.apiKey) return true;
-  const scopes = actor.scopes || [];
-  if (scopes.includes('*') || scopes.includes('all')) return true;
-  if (scopes.includes(requiredScope)) return true;
-  return alternativeScopes.some(alt => scopes.includes(alt));
+  return checkActorPermission(actor, requiredScope, alternativeScopes);
 }
 
 export async function handlePipelinesRoutes(req, res, ctx) {

@@ -22,6 +22,7 @@ import { createContactsRepository } from '../../../packages/db/lib/contacts-repo
 import { createOpportunitiesRepository } from '../../../packages/db/lib/opportunities-repository.mjs';
 import { toCents, fromCents, validateCurrency } from '../../../packages/db/lib/money.mjs';
 import { handleCommerce2Routes } from './commerce2.mjs';
+import { checkActorPermission } from '../../../packages/platform-core/src/security/route-authz.mjs';
 
 const ordersRepo = createOrdersRepository();
 const paymentsRepo = createPaymentsRepository();
@@ -32,11 +33,7 @@ const contactsRepo = createContactsRepository();
 const opportunitiesRepo = createOpportunitiesRepository();
 
 function checkScope(actor, requiredScope, alternativeScopes = []) {
-  if (!actor || !actor.apiKey) return true;
-  const scopes = actor.scopes || [];
-  if (scopes.includes('*') || scopes.includes('all')) return true;
-  if (scopes.includes(requiredScope)) return true;
-  return alternativeScopes.some(alt => scopes.includes(alt));
+  return checkActorPermission(actor, requiredScope, alternativeScopes);
 }
 
 function safeEqual(a, b) {

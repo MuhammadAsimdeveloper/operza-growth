@@ -66,7 +66,7 @@ test('Funnels API — CRM CRUD, public visit, cross-domain optin & 1-click upsel
     saveState: async () => {},
     auditLog: () => {},
     broadcast: () => {},
-    actor: { user: { id: 'user-1' } },
+    actor: { user: { id: 'user-1', role: 'owner' } },
     agency: { id: agencyId, name: 'Main Agency' },
     activeLocation: { id: locationId, name: 'Main Location' },
     pgPool: null,

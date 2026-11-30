@@ -61,6 +61,9 @@ jobs:
       - name: API Boundary & Zapier Authorization Tests
         run: node --test apps/api/test/zapier-authz.test.mjs apps/api/test/zapier-endpoints.test.mjs
 
+      - name: Zero-Trust Security Coverage Gate
+        run: node scripts/security-coverage-gate.mjs
+
       - name: UI Primitives Unit Tests
         run: node --test packages/ui/test/ui.test.mjs
 

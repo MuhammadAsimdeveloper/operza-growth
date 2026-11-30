@@ -20,6 +20,7 @@ import { createOpportunitiesRepository } from '../../../packages/db/lib/opportun
 import { toCents, fromCents } from '../../../packages/db/lib/money.mjs';
 import { runInTenantTx } from '../../../packages/db/lib/tenant-tx.mjs';
 import { handleSites2Routes } from './sites2.mjs';
+import { checkActorPermission } from '../../../packages/platform-core/src/security/route-authz.mjs';
 
 const funnelsRepo = createFunnelsRepository();
 const ordersRepo = createOrdersRepository();
@@ -30,11 +31,7 @@ const contactsRepo = createContactsRepository();
 const opportunitiesRepo = createOpportunitiesRepository();
 
 function checkScope(actor, requiredScope, alternativeScopes = []) {
-  if (!actor || !actor.apiKey) return true;
-  const scopes = actor.scopes || [];
-  if (scopes.includes('*') || scopes.includes('all')) return true;
-  if (scopes.includes(requiredScope)) return true;
-  return alternativeScopes.some(alt => scopes.includes(alt));
+  return checkActorPermission(actor, requiredScope, alternativeScopes);
 }
 
 function matchesSiteSlugOrId(w, slugOrId) {

@@ -7,14 +7,12 @@
 import { runInTenantTx } from '../../../packages/db/lib/tenant-tx.mjs';
 import { createFormsRepository } from '../../../packages/db/lib/forms-repository.mjs';
 
+import { checkActorPermission } from '../../../packages/platform-core/src/security/route-authz.mjs';
+
 const formsRepo = createFormsRepository();
 
 function checkScope(actor, requiredScope, alternativeScopes = []) {
-  if (!actor || !actor.apiKey) return true;
-  const scopes = actor.scopes || [];
-  if (scopes.includes('*') || scopes.includes('all')) return true;
-  if (scopes.includes(requiredScope)) return true;
-  return alternativeScopes.some(alt => scopes.includes(alt));
+  return checkActorPermission(actor, requiredScope, alternativeScopes);
 }
 
 function stripTenantFields(body) {

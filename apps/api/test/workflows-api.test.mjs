@@ -71,7 +71,7 @@ test('Workflows API — Comprehensive HTTP contract, validation & execution', as
     saveState: async () => {},
     auditLog: () => {},
     broadcast: () => {},
-    actor: { user: { id: 'user-1' } },
+    actor: { user: { id: 'user-1', role: 'owner' } },
     agency: { id: agencyId, name: 'Main Agency' },
     activeLocation: { id: locationId, name: 'Primary Location' },
     pgPool: null, // Test in-memory / zero-config mode

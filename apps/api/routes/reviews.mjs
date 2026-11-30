@@ -7,16 +7,13 @@
 import { runInTenantTx } from '../../../packages/db/lib/tenant-tx.mjs';
 import { createReviewsRepository } from '../../../packages/db/lib/reviews-repository.mjs';
 import { createCommunicationConsentsRepository } from '../../../packages/db/lib/communication-consents-repository.mjs';
+import { checkActorPermission } from '../../../packages/platform-core/src/security/route-authz.mjs';
 
 const reviewsRepo = createReviewsRepository();
 const consentsRepo = createCommunicationConsentsRepository();
 
 function checkScope(actor, requiredScope, alternativeScopes = []) {
-  if (!actor || !actor.apiKey) return true;
-  const scopes = actor.scopes || [];
-  if (scopes.includes('*') || scopes.includes('all')) return true;
-  if (scopes.includes(requiredScope)) return true;
-  return alternativeScopes.some(alt => scopes.includes(alt));
+  return checkActorPermission(actor, requiredScope, alternativeScopes);
 }
 
 function stripTenantFields(body) {

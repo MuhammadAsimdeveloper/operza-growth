@@ -14,6 +14,11 @@
 import { randomUUID } from 'node:crypto';
 import { createOpportunitiesRepository } from '../../../packages/db/lib/opportunities-repository.mjs';
 import { runInTenantTx } from '../../../packages/db/lib/tenant-tx.mjs';
+import {
+  checkActorPermission,
+  evaluateDataAccess,
+  filterRecordsByAccessPolicy
+} from '../../../packages/platform-core/src/security/route-authz.mjs';
 
 const opportunitiesRepo = createOpportunitiesRepository();
 
@@ -64,6 +69,29 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
     return true;
   }
 
+  function requirePerm(perm, alts = []) {
+    if (!checkActorPermission(actor, perm, alts)) {
+      sendJson(res, 403, { error: `Forbidden: missing permission '${perm}'`, code: 'FORBIDDEN' });
+      return false;
+    }
+    return true;
+  }
+
+  function getPolicies() {
+    return (state?.accessPolicies || []).filter(p => p.agencyId === agency?.id);
+  }
+
+  function checkOppAccess(perm, resource) {
+    return evaluateDataAccess({
+      actor,
+      permission: perm,
+      module: 'crm',
+      resource,
+      policies: getPolicies(),
+      locationId: activeLocation?.id
+    });
+  }
+
   // Parse path to check if an ID or sub-resource is specified
   // e.g. /api/crm/opportunities/:id or /api/opportunities/:id
   const basePath = pathname.startsWith('/api/crm/opportunities') ? '/api/crm/opportunities' : '/api/opportunities';
@@ -78,14 +106,27 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
   // ─────────────────────────────────────────────────────────────────────────
   if (method === 'GET' && isSummaryRoute) {
     if (!requireTenantContext()) return true;
+    if (!requirePerm('opportunities:read', ['contacts:read'])) return true;
     const pipelineId = queryUrl.searchParams.get('pipelineId') || queryUrl.searchParams.get('pipeline') || null;
 
     if (pgPool) {
       try {
-        const summary = await runInTenantTx(pgPool, tenantCtx, async (tx) => {
-          return opportunitiesRepo.getPipelineSummary(tx, pipelineId);
+        const listRes = await runInTenantTx(pgPool, tenantCtx, async (tx) => {
+          return opportunitiesRepo.list(tx, { pipelineId, limit: 1000 });
         });
-        sendJson(res, 200, { summary });
+        const scoped = filterRecordsByAccessPolicy({
+          actor, permission: 'opportunities:read', module: 'crm', records: listRes.opportunities, policies: getPolicies(), locationId: activeLocation?.id
+        });
+        const groups = {};
+        for (const opp of scoped) {
+          const stage = opp.stageId || opp.stage || 'lead';
+          const status = opp.status || 'open';
+          const key = `${stage}::${status}`;
+          if (!groups[key]) groups[key] = { stageId: stage, status, count: 0, totalValue: 0 };
+          groups[key].count += 1;
+          groups[key].totalValue += Number(opp.value || 0);
+        }
+        sendJson(res, 200, { summary: Object.values(groups) });
       } catch (err) {
         console.error('[OPPORTUNITIES-ROUTER] Error fetching pipeline summary:', err);
         sendJson(res, 500, { error: 'Failed to fetch pipeline summary', code: 'INTERNAL_ERROR' });
@@ -95,9 +136,16 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
 
     // In-memory zero-config fallback
     state.records.opportunities = state.records.opportunities || [];
-    const filtered = state.records.opportunities.filter(
-      o => o.agencyId === agency.id && o.locationId === activeLocation.id && (!pipelineId || o.pipelineId === pipelineId || o.pipeline === pipelineId)
-    );
+    const filtered = filterRecordsByAccessPolicy({
+      actor,
+      permission: 'opportunities:read',
+      module: 'crm',
+      records: state.records.opportunities.filter(
+        o => o.agencyId === agency.id && o.locationId === activeLocation.id && (!pipelineId || o.pipelineId === pipelineId || o.pipeline === pipelineId)
+      ),
+      policies: getPolicies(),
+      locationId: activeLocation?.id
+    });
 
     const groups = {};
     for (const opp of filtered) {
@@ -120,6 +168,7 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
   // ─────────────────────────────────────────────────────────────────────────
   if (method === 'GET' && !recordId) {
     if (!requireTenantContext()) return true;
+    if (!requirePerm('opportunities:read', ['contacts:read'])) return true;
 
     const page = Math.max(1, Number(queryUrl.searchParams.get('page')) || 1);
     const limit = Math.min(200, Math.max(1, Number(queryUrl.searchParams.get('limit')) || 25));
@@ -147,13 +196,16 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
           });
         });
 
-        const totalPages = Math.ceil(result.total / limit);
+        const scopedOpps = filterRecordsByAccessPolicy({
+          actor, permission: 'opportunities:read', module: 'crm', records: result.opportunities, policies: getPolicies(), locationId: activeLocation?.id
+        });
+        const totalPages = Math.ceil(scopedOpps.length / limit);
         sendJson(res, 200, {
-          data: result.opportunities,
+          data: scopedOpps,
           pagination: {
             page,
             limit,
-            total: result.total,
+            total: scopedOpps.length,
             totalPages,
             hasMore: page < totalPages
           }
@@ -167,9 +219,16 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
 
     // In-memory zero-config fallback
     state.records.opportunities = state.records.opportunities || [];
-    let list = state.records.opportunities.filter(
-      r => r.agencyId === agency.id && (!r.locationId || !activeLocation || r.locationId === activeLocation.id)
-    );
+    let list = filterRecordsByAccessPolicy({
+      actor,
+      permission: 'opportunities:read',
+      module: 'crm',
+      records: state.records.opportunities.filter(
+        r => r.agencyId === agency.id && (!r.locationId || !activeLocation || r.locationId === activeLocation.id)
+      ),
+      policies: getPolicies(),
+      locationId: activeLocation?.id
+    });
 
     if (search) {
       const q = search.toLowerCase();
@@ -215,6 +274,7 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
   // ─────────────────────────────────────────────────────────────────────────
   if (method === 'GET' && recordId) {
     if (!requireTenantContext()) return true;
+    if (!requirePerm('opportunities:read', ['contacts:read'])) return true;
 
     if (pgPool) {
       try {
@@ -223,6 +283,11 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
         });
         if (!opp) {
           sendJson(res, 404, { error: 'Opportunity not found' });
+          return true;
+        }
+        const access = checkOppAccess('opportunities:read', opp);
+        if (!access.allowed) {
+          sendJson(res, 403, { error: 'Access denied to this opportunity', code: access.reasonCode });
           return true;
         }
         sendJson(res, 200, opp);
@@ -242,6 +307,11 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
       sendJson(res, 404, { error: 'Opportunity not found' });
       return true;
     }
+    const access = checkOppAccess('opportunities:read', opp);
+    if (!access.allowed) {
+      sendJson(res, 403, { error: 'Access denied to this opportunity', code: access.reasonCode });
+      return true;
+    }
     sendJson(res, 200, opp);
     return true;
   }
@@ -251,13 +321,30 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
   // ─────────────────────────────────────────────────────────────────────────
   if (method === 'POST' && !recordId) {
     if (!requireTenantContext()) return true;
+    if (!requirePerm('opportunities:write', ['opportunities:manage'])) return true;
     const body = await readBody(req);
 
-    // Defense-in-depth: strip forbidden client tenant ID injection
+    // Defense-in-depth: strip forbidden client tenant & owner ID injection
+    const actorUserId = actor?.user?.id || actor?.keyId || 'system';
     delete body.agencyId;
     delete body.locationId;
     delete body.agency_id;
     delete body.location_id;
+    delete body.createdBy;
+    const scopeCheck = evaluateDataAccess({ actor, permission: 'opportunities:write', module: 'crm', policies: getPolicies(), locationId: activeLocation?.id });
+    if (scopeCheck.effectiveScope !== 'agency') {
+      delete body.ownerUserId;
+    }
+    if (body.contactId && !pgPool) {
+      const parentContact = (state.records?.contacts || []).find(c => c.id === body.contactId && c.agencyId === agency.id);
+      if (parentContact) {
+        const parentAccess = checkOppAccess('contacts:read', parentContact);
+        if (!parentAccess.allowed) {
+          sendJson(res, 403, { error: 'Access denied to referenced contact', code: parentAccess.reasonCode });
+          return true;
+        }
+      }
+    }
 
     if (!body.name || typeof body.name !== 'string' || !body.name.trim()) {
       sendJson(res, 400, { error: 'Opportunity name is required' });
@@ -312,11 +399,13 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
     // In-memory zero-config fallback
     const assignedId = (body.id && typeof body.id === 'string' && body.id.trim()) ? body.id.trim() : randomUUID();
     const now = new Date().toISOString();
-    const newRecord = {
+      const newRecord = {
       ...body,
       id: assignedId,
       agencyId: agency.id,
       locationId: activeLocation.id,
+      ownerUserId: body.ownerUserId || actorUserId,
+      createdBy: actorUserId,
       name: body.name.trim(),
       value: Number(body.value) || 0,
       status: body.status || 'open',
@@ -363,6 +452,7 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
   // ─────────────────────────────────────────────────────────────────────────
   if (method === 'PUT' && recordId) {
     if (!requireTenantContext()) return true;
+    if (!requirePerm('opportunities:write', ['opportunities:manage'])) return true;
     const body = await readBody(req);
 
     // Strip forbidden tenant injection and ID mutation
@@ -371,6 +461,11 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
     delete body.locationId;
     delete body.agency_id;
     delete body.location_id;
+    delete body.createdBy;
+    const putScope = evaluateDataAccess({ actor, permission: 'opportunities:write', module: 'crm', policies: getPolicies(), locationId: activeLocation?.id });
+    if (putScope.effectiveScope !== 'agency') {
+      delete body.ownerUserId;
+    }
 
     if (body.stage && !body.stageId) {
       body.stageId = body.stage;
@@ -382,12 +477,18 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
     if (pgPool) {
       try {
         let previousStage = null;
-        const updated = await runInTenantTx(pgPool, tenantCtx, async (tx) => {
-          const existing = await opportunitiesRepo.getById(tx, recordId);
-          if (!existing) return null;
-          previousStage = existing.stageId;
-          return opportunitiesRepo.update(tx, recordId, body);
-        });
+        const existing = await runInTenantTx(pgPool, tenantCtx, async (tx) => opportunitiesRepo.getById(tx, recordId));
+        if (!existing) {
+          sendJson(res, 404, { error: 'Opportunity not found' });
+          return true;
+        }
+        const access = checkOppAccess('opportunities:write', existing);
+        if (!access.allowed) {
+          sendJson(res, 403, { error: 'Access denied to update this opportunity', code: access.reasonCode });
+          return true;
+        }
+        previousStage = existing.stageId;
+        const updated = await runInTenantTx(pgPool, tenantCtx, async (tx) => opportunitiesRepo.update(tx, recordId, body));
 
         if (!updated) {
           sendJson(res, 404, { error: 'Opportunity not found' });
@@ -434,6 +535,11 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
     );
     if (index === -1) {
       sendJson(res, 404, { error: 'Opportunity not found' });
+      return true;
+    }
+    const access = checkOppAccess('opportunities:write', state.records.opportunities[index]);
+    if (!access.allowed) {
+      sendJson(res, 403, { error: 'Access denied to update this opportunity', code: access.reasonCode });
       return true;
     }
 
@@ -484,12 +590,21 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
   // ─────────────────────────────────────────────────────────────────────────
   if (method === 'DELETE' && recordId) {
     if (!requireTenantContext()) return true;
+    if (!requirePerm('opportunities:write', ['opportunities:manage'])) return true;
 
     if (pgPool) {
       try {
-        const deleted = await runInTenantTx(pgPool, tenantCtx, async (tx) => {
-          return opportunitiesRepo.delete(tx, recordId);
-        });
+        const existing = await runInTenantTx(pgPool, tenantCtx, async (tx) => opportunitiesRepo.getById(tx, recordId));
+        if (!existing) {
+          sendJson(res, 404, { error: 'Opportunity not found' });
+          return true;
+        }
+        const access = checkOppAccess('opportunities:write', existing);
+        if (!access.allowed) {
+          sendJson(res, 403, { error: 'Access denied to delete this opportunity', code: access.reasonCode });
+          return true;
+        }
+        const deleted = await runInTenantTx(pgPool, tenantCtx, async (tx) => opportunitiesRepo.delete(tx, recordId));
 
         if (!deleted) {
           sendJson(res, 404, { error: 'Opportunity not found' });
@@ -514,6 +629,11 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
     );
     if (index === -1) {
       sendJson(res, 404, { error: 'Opportunity not found' });
+      return true;
+    }
+    const access = checkOppAccess('opportunities:write', state.records.opportunities[index]);
+    if (!access.allowed) {
+      sendJson(res, 403, { error: 'Access denied to update this opportunity', code: access.reasonCode });
       return true;
     }
 

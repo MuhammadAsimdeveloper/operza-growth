@@ -60,7 +60,7 @@ test('Opportunities API — Comprehensive HTTP contract, validation & tenant iso
     saveState: async () => {},
     auditLog: () => {},
     broadcast: () => {},
-    actor: { user: { id: 'user-1' } },
+    actor: { user: { id: 'user-1', role: 'owner' } },
     agency: { id: agencyId },
     activeLocation: { id: locationId },
     triggerWorkflowExecution: async (evt) => { workflowTriggered = evt; },

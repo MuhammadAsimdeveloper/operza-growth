@@ -16,11 +16,11 @@ function createMockHttpServer() {
 
   const agencyA = { id: 'agency-alpha', name: 'Alpha Agency' };
   const locA = { id: 'loc-alpha-1', name: 'Main Location' };
-  const actorA = { user: { id: 'user-alpha-1' } };
+  const actorA = { user: { id: 'user-alpha-1', role: 'owner' } };
 
   const agencyB = { id: 'agency-beta', name: 'Beta Agency' };
   const locB = { id: 'loc-beta-1', name: 'Beta Location' };
-  const actorB = { user: { id: 'user-beta-1' } };
+  const actorB = { user: { id: 'user-beta-1', role: 'owner' } };
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);

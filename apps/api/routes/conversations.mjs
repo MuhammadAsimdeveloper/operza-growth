@@ -14,6 +14,7 @@ import { createCommunicationConsentsRepository } from '../../../packages/db/lib/
 import { recordConsent } from '../../../packages/platform-core/src/consent-policy.mjs';
 import { handleEngagement2Routes } from './engagement2.mjs';
 import { handleSupport2Routes } from './support2.mjs';
+import { checkActorPermission } from '../../../packages/platform-core/src/security/route-authz.mjs';
 
 const conversationsRepo = createConversationsRepository();
 const consentsRepo = createCommunicationConsentsRepository();
@@ -21,11 +22,7 @@ const consentsRepo = createCommunicationConsentsRepository();
 const CONSENT_CHANNELS = new Set(['email', 'sms', 'whatsapp']);
 
 function checkScope(actor, requiredScope, alternativeScopes = []) {
-  if (!actor || !actor.apiKey) return true;
-  const scopes = actor.scopes || [];
-  if (scopes.includes('*') || scopes.includes('all')) return true;
-  if (scopes.includes(requiredScope)) return true;
-  return alternativeScopes.some(alt => scopes.includes(alt));
+  return checkActorPermission(actor, requiredScope, alternativeScopes);
 }
 
 function stripTenantFields(body) {
