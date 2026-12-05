@@ -26,7 +26,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { executeStep, calculateChecksum } from '../../packages/workflow-engine/src/engine.mjs';
 import { workflowQueue } from './queue.mjs';
-import { resolveWebSocketClientScope, resolveWebSocketEventScope, canDeliverWebSocketEvent } from './websocket-scope.mjs';
+import { resolveWebSocketClientScope, resolveWebSocketEventScope, canDeliverWebSocketEvent, isAllowedWebSocketOrigin } from './websocket-scope.mjs';
 
 // Conditionally load ws — gracefully degrade if not installed
 let WebSocketServer;
@@ -1162,7 +1162,7 @@ const copilotTools = {
       }
 
       await saveState();
-      broadcast('crm.conversation.updated', { conversationId: conv.id, message: messageRecord });
+      broadcast('crm.conversation.updated', { conversationId: conv.id, message: messageRecord }, { agencyId: conv.agencyId, locationId: conv.locationId });
 
       return {
         success: true,
@@ -2483,7 +2483,7 @@ const server = createServer(async (req, res) => {
       blog.views = (blog.views || 0) + 1;
       await saveState();
 
-      broadcast('blog.viewed', { blogId: blog.id, slug: rawSlug, views: blog.views });
+      broadcast('blog.viewed', { blogId: blog.id, slug: rawSlug, views: blog.views }, { agencyId: blog.agencyId, locationId: blog.locationId });
 
       return sendJson(res, 200, {
         id: blog.id,
@@ -2860,8 +2860,8 @@ const server = createServer(async (req, res) => {
           });
           await saveState();
 
-          broadcast('crm.conversation.updated', { id: conv.id, contactName, message: textBody });
-          broadcast('webhook.twilio.sms_inbound', { from: fromNumber, to: payload.To, body: textBody });
+          broadcast('crm.conversation.updated', { id: conv.id, contactName, message: textBody }, { agencyId: contact.agencyId, locationId: contact.locationId });
+          broadcast('webhook.twilio.sms_inbound', { from: fromNumber, to: payload.To, body: textBody }, { agencyId: contact.agencyId, locationId: contact.locationId });
 
           triggerWorkflowExecution({
             agencyId: contact.agencyId,
@@ -3014,7 +3014,7 @@ const server = createServer(async (req, res) => {
         await saveState();
 
         broadcast('crm.conversation.updated', { id: conv.id, contactName, message: textBody });
-        broadcast('webhook.sendgrid.inbound_email', { from, to, subject });
+        broadcast('webhook.sendgrid.inbound_email', { from, to, subject }, { agencyId: contact.agencyId, locationId: contact.locationId });
 
         triggerWorkflowExecution({
           agencyId: contact.agencyId,
@@ -3117,8 +3117,8 @@ const server = createServer(async (req, res) => {
           });
           await saveState();
 
-          broadcast('crm.conversation.updated', { id: conv.id, contactName, channel: 'whatsapp', message: textBody });
-          broadcast('webhook.whatsapp.message', { from: fromPhone, body: textBody });
+          broadcast('crm.conversation.updated', { id: conv.id, contactName, channel: 'whatsapp', message: textBody }, { agencyId: contact.agencyId, locationId: contact.locationId });
+          broadcast('webhook.whatsapp.message', { from: fromPhone, body: textBody }, { agencyId: contact.agencyId, locationId: contact.locationId });
 
           triggerWorkflowExecution({
             agencyId: contact.agencyId,
@@ -3219,8 +3219,8 @@ const server = createServer(async (req, res) => {
           });
           await saveState();
 
-          broadcast('crm.conversation.updated', { id: conv.id, contactName, channel: 'meta', message: textBody });
-          broadcast('webhook.meta.message', { senderId, handle: senderHandle, body: textBody });
+          broadcast('crm.conversation.updated', { id: conv.id, contactName, channel: 'meta', message: textBody }, { agencyId: contact.agencyId, locationId: contact.locationId });
+          broadcast('webhook.meta.message', { senderId, handle: senderHandle, body: textBody }, { agencyId: contact.agencyId, locationId: contact.locationId });
 
           triggerWorkflowExecution({
             agencyId: contact.agencyId,
@@ -6693,15 +6693,7 @@ if (WebSocketServer) {
     path: '/ws',
     verifyClient: (info, done) => {
       const actor = getActor(info.req);
-      let originAllowed = !isProd;
-      if (isProd) {
-        try {
-          originAllowed = Boolean(process.env.PUBLIC_BASE_URL) &&
-            info.origin === new URL(process.env.PUBLIC_BASE_URL).origin;
-        } catch {
-          originAllowed = false;
-        }
-      }
+      const originAllowed = isAllowedWebSocketOrigin(info.origin, process.env.PUBLIC_BASE_URL, isProd);
 
       let requestedLocationId = '';
       try {

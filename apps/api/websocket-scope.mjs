@@ -39,3 +39,21 @@ export function canDeliverWebSocketEvent(clientScope, eventScope) {
     clientScope.locationId === eventScope.locationId
   );
 }
+
+/**
+ * Production WebSocket connections accept only the configured HTTPS origin.
+ * Development remains usable on localhost, but authentication and location
+ * authorization are still required by resolveWebSocketClientScope().
+ */
+export function isAllowedWebSocketOrigin(origin, publicBaseUrl, isProduction) {
+  if (!isProduction) return true;
+  if (typeof origin !== 'string' || !origin || typeof publicBaseUrl !== 'string' || !publicBaseUrl) {
+    return false;
+  }
+  try {
+    const expected = new URL(publicBaseUrl);
+    return expected.protocol === 'https:' && origin === expected.origin;
+  } catch {
+    return false;
+  }
+}

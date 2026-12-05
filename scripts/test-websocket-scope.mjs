@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {
   resolveWebSocketClientScope,
   resolveWebSocketEventScope,
-  canDeliverWebSocketEvent
+  canDeliverWebSocketEvent,
+  isAllowedWebSocketOrigin
 } from '../apps/api/websocket-scope.mjs';
 
 const agencyA = {
@@ -63,4 +64,17 @@ test('events are delivered only to the exact agency and location', () => {
 test('events without tenant and location identifiers are dropped', () => {
   assert.equal(resolveWebSocketEventScope({ event: 'unscoped' }), null);
   assert.equal(resolveWebSocketEventScope({ agencyId: 'agency-a' }), null);
+});
+
+test('production WebSocket origin must exactly match the configured HTTPS origin', () => {
+  assert.equal(isAllowedWebSocketOrigin('https://operza.example', 'https://operza.example', true), true);
+  assert.equal(isAllowedWebSocketOrigin('https://attacker.example', 'https://operza.example', true), false);
+  assert.equal(isAllowedWebSocketOrigin('http://operza.example', 'https://operza.example', true), false);
+  assert.equal(isAllowedWebSocketOrigin('https://operza.example', '', true), false);
+  assert.equal(isAllowedWebSocketOrigin('https://operza.example', 'not a url', true), false);
+});
+
+test('development origin policy does not bypass session or location authorization', () => {
+  assert.equal(isAllowedWebSocketOrigin('http://localhost:5173', '', false), true);
+  assert.equal(resolveWebSocketClientScope(null, 'location-a1'), null);
 });
