@@ -297,7 +297,8 @@ export default function Workflows() {
     let ws: WebSocket | null = null;
     try {
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      ws = new WebSocket(`${proto}//${window.location.hostname || 'localhost'}:4000/ws`);
+      const locationId = localStorage.getItem('operza_active_location') || '';
+      ws = new WebSocket(`${proto}//${window.location.hostname || 'localhost'}:4000/ws?locationId=${encodeURIComponent(locationId)}`);
       ws.onmessage = (event) => {
         try {
           const msg = JSON.parse(event.data);

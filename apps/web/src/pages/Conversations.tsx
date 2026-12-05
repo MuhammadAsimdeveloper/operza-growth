@@ -32,7 +32,8 @@ export default function Conversations() {
     try {
       const protocol = typeof window !== 'undefined' && window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const host = typeof window !== 'undefined' && window.location.host ? window.location.host : 'localhost:4005';
-      ws = new WebSocket(`${protocol}//${host}/ws`);
+      const locationId = localStorage.getItem('operza_active_location') || '';
+      ws = new WebSocket(`${protocol}//${host}/ws?locationId=${encodeURIComponent(locationId)}`);
       ws.onopen = () => setWsConnected(true);
       ws.onclose = () => setWsConnected(false);
       ws.onmessage = (event) => {

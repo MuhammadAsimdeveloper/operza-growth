@@ -26,6 +26,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { executeStep, calculateChecksum } from '../../packages/workflow-engine/src/engine.mjs';
 import { workflowQueue } from './queue.mjs';
+import { resolveWebSocketClientScope, resolveWebSocketEventScope, canDeliverWebSocketEvent } from './websocket-scope.mjs';
 
 // Conditionally load ws — gracefully degrade if not installed
 let WebSocketServer;
@@ -291,13 +292,24 @@ setInterval(() => {
 let wss = null;
 const wsClients = new Set();
 
-function broadcast(event, data) {
+function broadcast(event, data, scopeOverride = null) {
+  // Events without an explicit tenant and location scope are intentionally dropped.
+  // This is fail-closed: an incomplete event must never become an agency-wide broadcast.
+  const eventScope = resolveWebSocketEventScope(data, scopeOverride);
+  if (!eventScope) return false;
+
   const payload = JSON.stringify({ event, data, timestamp: new Date().toISOString() });
   for (const client of wsClients) {
     try {
-      if (client.readyState === 1) client.send(payload);
+      if (
+        client.readyState === 1 &&
+        canDeliverWebSocketEvent(client.operzaScope, eventScope)
+      ) {
+        client.send(payload);
+      }
     } catch { /* ignore dead sockets */ }
   }
+  return true;
 }
 
 // ─── Audit Log ────────────────────────────────────────────────────────
@@ -642,7 +654,7 @@ async function executeWorkflowInstance({ flow, agencyId, locationId, triggerType
   };
   state.workflowExecutions.push(execution);
 
-  broadcast('workflow.execution.started', { executionId, workflowId: flow.id, workflowName: flow.name });
+  broadcast('workflow.execution.started', { executionId, workflowId: flow.id, workflowName: flow.name }, { agencyId, locationId });
 
   const crmActions = {
     sendEmail: async ({ to, subject, body }) => {
@@ -680,7 +692,7 @@ async function executeWorkflowInstance({ flow, agencyId, locationId, triggerType
         text: body || '',
         timestamp: new Date().toISOString()
       });
-      broadcast('crm.conversation.updated', { id: conv.id, contactName });
+      broadcast('crm.conversation.updated', { id: conv.id, contactName }, { agencyId, locationId });
     },
     sendSms: async ({ to, message }) => {
       console.log(`[OPERZA WORKFLOW SMS] To: ${to} | Message: ${message}`);
@@ -716,13 +728,13 @@ async function executeWorkflowInstance({ flow, agencyId, locationId, triggerType
         text: message || '',
         timestamp: new Date().toISOString()
       });
-      broadcast('crm.conversation.updated', { id: conv.id, contactName });
+      broadcast('crm.conversation.updated', { id: conv.id, contactName }, { agencyId, locationId });
     },
     addContactTag: async ({ contactId, tag }) => {
       const contact = (state.records.contacts || []).find(c => c.id === contactId);
       if (contact) {
         contact.tags = Array.from(new Set([...(contact.tags || []), tag]));
-        broadcast('crm.contact.updated', { id: contact.id, tags: contact.tags });
+        broadcast('crm.contact.updated', { id: contact.id, tags: contact.tags }, { agencyId, locationId });
       }
     },
     createTask: async (taskData) => {
@@ -737,20 +749,20 @@ async function executeWorkflowInstance({ flow, agencyId, locationId, triggerType
       };
       state.records.tasks = state.records.tasks || [];
       state.records.tasks.push(newTask);
-      broadcast('crm.task.created', { id: taskId, title: newTask.title });
+      broadcast('crm.task.created', { id: taskId, title: newTask.title }, { agencyId, locationId });
     },
     updateOpportunityStage: async ({ opportunityId, stage }) => {
       const opp = (state.records.opportunities || []).find(o => o.id === opportunityId);
       if (opp) {
         opp.stage = stage;
-        broadcast('crm.opportunity.updated', { id: opp.id, stage });
+        broadcast('crm.opportunity.updated', { id: opp.id, stage }, { agencyId, locationId });
       }
     },
     updateContact: async ({ contactId, fields }) => {
       const contact = (state.records.contacts || []).find(c => c.id === contactId);
       if (contact) {
         Object.assign(contact, fields);
-        broadcast('crm.contact.updated', { id: contact.id, ...fields });
+        broadcast('crm.contact.updated', { id: contact.id, ...fields }, { agencyId, locationId });
       }
     },
     createOpportunity: async (oppData) => {
@@ -758,13 +770,13 @@ async function executeWorkflowInstance({ flow, agencyId, locationId, triggerType
       const opp = { id: oppId, agencyId, locationId, status: 'open', ...oppData, createdAt: new Date().toISOString() };
       state.records.opportunities = state.records.opportunities || [];
       state.records.opportunities.push(opp);
-      broadcast('crm.opportunity.created', { id: oppId, name: opp.name });
+      broadcast('crm.opportunity.created', { id: oppId, name: opp.name }, { agencyId, locationId });
     },
     assignContact: async ({ contactId, assignee }) => {
       const contact = (state.records.contacts || []).find(c => c.id === contactId);
       if (contact) {
         contact.assignedTo = assignee;
-        broadcast('crm.contact.updated', { id: contact.id, assignedTo: assignee });
+        broadcast('crm.contact.updated', { id: contact.id, assignedTo: assignee }, { agencyId, locationId });
       }
     },
     sendReviewRequest: async ({ contactId, channel }) => {
@@ -810,7 +822,7 @@ async function executeWorkflowInstance({ flow, agencyId, locationId, triggerType
   }
   execution.durationMs = Date.now() - startTime;
 
-  broadcast('workflow.execution.finished', { executionId, status: execution.status, durationMs: execution.durationMs });
+  broadcast('workflow.execution.finished', { executionId, status: execution.status, durationMs: execution.durationMs }, { agencyId, locationId });
   await saveState();
   return execution;
 }
@@ -1449,14 +1461,14 @@ const server = createServer(async (req, res) => {
           createdAt: new Date().toISOString()
         };
         state.records.contacts.push(contact);
-        broadcast('crm.contact.created', { id: contactId, firstName, lastName, source: 'form' });
+        broadcast('crm.contact.created', { id: contactId, firstName, lastName, source: 'form' }, { agencyId: form.agencyId, locationId: form.locationId });
       } else {
         if (!contact.tags) contact.tags = [];
         if (!contact.tags.includes('web-lead')) contact.tags.push('web-lead');
         if (!contact.tags.includes(form.name)) contact.tags.push(form.name);
         contact.customValues = { ...(contact.customValues || {}), ...answers };
         contact.updatedAt = new Date().toISOString();
-        broadcast('crm.contact.updated', { id: contactId, firstName: contact.firstName, lastName: contact.lastName });
+        broadcast('crm.contact.updated', { id: contactId, firstName: contact.firstName, lastName: contact.lastName }, { agencyId: contact.agencyId, locationId: contact.locationId });
       }
 
       form.submissions = (form.submissions || 0) + 1;
@@ -1501,8 +1513,8 @@ const server = createServer(async (req, res) => {
       state.records.opportunities.push(opportunity);
 
       await saveState();
-      broadcast('crm.form.submission_received', { formId: form.id, submissionId, contactName: submission.contactName });
-      broadcast('crm.opportunity.created', { id: oppId, name: opportunity.name });
+      broadcast('crm.form.submission_received', { formId: form.id, submissionId, contactName: submission.contactName }, { agencyId: form.agencyId, locationId: form.locationId });
+      broadcast('crm.opportunity.created', { id: oppId, name: opportunity.name }, { agencyId: form.agencyId, locationId: form.locationId });
 
       triggerWorkflowExecution({
         agencyId: form.agencyId,
@@ -1764,12 +1776,12 @@ const server = createServer(async (req, res) => {
         contactId: contact.id,
         message: incomingMsg,
         channel: 'webchat'
-      });
+      }, { agencyId: contact.agencyId, locationId: contact.locationId });
       broadcast('message.received', {
         channel: 'webchat',
         contactName: `${firstName} ${lastName}`,
         content: message.trim()
-      });
+      }, { agencyId: contact.agencyId, locationId: contact.locationId });
 
       triggerWorkflowExecution({
         agencyId: targetAgencyId,
@@ -1901,8 +1913,8 @@ const server = createServer(async (req, res) => {
 
       await saveState();
 
-      broadcast('crm.appointment.created', { id: apptId, title: appointment.title, startsAt: startTime, contactId: contact.id });
-      broadcast('crm.task.created', { id: taskId, title: prepTask.title });
+      broadcast('crm.appointment.created', { id: apptId, title: appointment.title, startsAt: startTime, contactId: contact.id }, { agencyId: cal.agencyId, locationId: cal.locationId });
+      broadcast('crm.task.created', { id: taskId, title: prepTask.title }, { agencyId: cal.agencyId, locationId: cal.locationId });
 
       triggerWorkflowExecution({
         agencyId: cal.agencyId,
@@ -2059,14 +2071,14 @@ const server = createServer(async (req, res) => {
         opp.stage = 'Won';
         opp.status = 'won';
         opp.value = (opp.value || 0) + link.amount;
-        broadcast('crm.opportunity.updated', { id: opp.id, stage: 'Won', status: 'won', value: opp.value });
+        broadcast('crm.opportunity.updated', { id: opp.id, stage: 'Won', status: 'won', value: opp.value }, { agencyId: link.agencyId, locationId: link.locationId });
       }
 
       link.conversions = (link.conversions || 0) + 1;
       await saveState();
 
-      broadcast('crm.order.created', { id: orderId, amount: order.amount, customerName: order.contactName });
-      broadcast('crm.invoice.created', { id: invoiceId, number: invoice.number, amount: invoice.amount, status: 'paid' });
+      broadcast('crm.order.created', { id: orderId, amount: order.amount, customerName: order.contactName }, { agencyId: link.agencyId, locationId: link.locationId });
+      broadcast('crm.invoice.created', { id: invoiceId, number: invoice.number, amount: invoice.amount, status: 'paid' }, { agencyId: link.agencyId, locationId: link.locationId });
 
       triggerWorkflowExecution({
         agencyId: link.agencyId,
@@ -2206,13 +2218,13 @@ const server = createServer(async (req, res) => {
             notes: text,
             createdAt: new Date().toISOString()
           });
-          broadcast('crm.task.created', { id: taskId, title: `Review resolution for ${contact.firstName}` });
+          broadcast('crm.task.created', { id: taskId, title: `Review resolution for ${contact.firstName}` }, { agencyId, locationId });
         }
       }
 
       await saveState();
 
-      broadcast('crm.review.created', { id: reviewId, rating: numRating, contactName: review.contactName });
+      broadcast('crm.review.created', { id: reviewId, rating: numRating, contactName: review.contactName }, { agencyId, locationId });
 
       triggerWorkflowExecution({
         agencyId,
@@ -2403,7 +2415,7 @@ const server = createServer(async (req, res) => {
 
       await saveState();
 
-      broadcast('funnel.optin.received', { siteId: site.id, contactId: contact.id, siteName: site.name });
+      broadcast('funnel.optin.received', { siteId: site.id, contactId: contact.id, siteName: site.name }, { agencyId: site.agencyId, locationId: site.locationId });
       auditLog('funnel.optin', null, { siteId: site.id, siteName: site.name, contactId: contact.id });
 
       triggerWorkflowExecution({
@@ -2516,7 +2528,7 @@ const server = createServer(async (req, res) => {
       qr.lastScannedAt = new Date().toISOString();
       await saveState();
 
-      broadcast('qr.scanned', { qrId: qr.id, scans: qr.scans, target: qr.target });
+      broadcast('qr.scanned', { qrId: qr.id, scans: qr.scans, target: qr.target }, { agencyId: qr.agencyId, locationId: qr.locationId });
       auditLog('qr.scanned', null, { qrId: qr.id, name: qr.name, scans: qr.scans });
 
       if (url.searchParams.get('redirect') === 'true') {
@@ -2624,8 +2636,8 @@ const server = createServer(async (req, res) => {
       state.records.orders.unshift(order);
 
       await saveState();
-      broadcast('invoice.paid', { invoiceId: invoice.id, status: 'paid', amount: invoice.amount });
-      broadcast('order.created', order);
+      broadcast('invoice.paid', { invoiceId: invoice.id, status: 'paid', amount: invoice.amount }, { agencyId: invoice.agencyId, locationId: invoice.locationId });
+      broadcast('order.created', order, { agencyId: invoice.agencyId, locationId: invoice.locationId });
 
       return sendJson(res, 200, { success: true, invoice, order });
     }
@@ -2669,7 +2681,7 @@ const server = createServer(async (req, res) => {
       }
 
       await saveState();
-      broadcast('enrollment.updated', enrollment);
+      broadcast('enrollment.updated', enrollment, { agencyId: enrollment.agencyId, locationId: enrollment.locationId });
 
       return sendJson(res, 200, { success: true, enrollment });
     }
@@ -3577,6 +3589,7 @@ const server = createServer(async (req, res) => {
     const actor = getActor(req);
     if (!actor) return sendJson(res, 401, { error: 'Authentication required' });
     const { agency, activeLocation } = actor;
+    const broadcastForActor = (event, data) => broadcastForActor(event, data, actor);
 
     // ─── CSRF Validation on mutating requests ─────────────────────
     if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
@@ -3959,7 +3972,7 @@ const server = createServer(async (req, res) => {
       await saveState();
 
       auditLog('campaign.sent', actor, { campaignId, name: campaign.name, count: matched.length });
-      broadcast('crm.campaign.sent', { campaignId, sentCount: matched.length });
+      broadcastForActor('crm.campaign.sent', { campaignId, sentCount: matched.length });
 
       // Trigger campaign workflow execution if present
       triggerWorkflowExecution({
@@ -4042,7 +4055,7 @@ const server = createServer(async (req, res) => {
       await saveState();
 
       auditLog('conversation.message_sent', actor, { convId, channel: msg.channel });
-      broadcast('crm.conversation.message', { conversationId: conv.id, message: msg });
+      broadcastForActor('crm.conversation.message', { conversationId: conv.id, message: msg });
 
       return sendJson(res, 201, { success: true, message: msg, conversation: conv });
     }
@@ -4067,7 +4080,7 @@ const server = createServer(async (req, res) => {
 
       await saveState();
       auditLog('social.post_published', actor, { postId, platforms: post.platforms });
-      broadcast('social.post.published', { postId, status: 'published' });
+      broadcastForActor('social.post.published', { postId, status: 'published' });
 
       return sendJson(res, 200, { success: true, post });
     }
@@ -4101,7 +4114,7 @@ const server = createServer(async (req, res) => {
         }).catch(console.error);
       }
 
-      broadcast('link.clicked', { slug, clicks: link.clicks });
+      broadcastForActor('link.clicked', { slug, clicks: link.clicks });
       return sendJson(res, 200, { success: true, targetUrl: link.targetUrl, clicks: link.clicks });
     }
 
@@ -4125,7 +4138,7 @@ const server = createServer(async (req, res) => {
 
       await saveState();
       auditLog('document.signed', actor, { docId, title: doc.title, signer: doc.signerName });
-      broadcast('crm.document.signed', { docId, title: doc.title });
+      broadcastForActor('crm.document.signed', { docId, title: doc.title });
 
       triggerWorkflowExecution({
         agencyId: agency.id,
@@ -4184,7 +4197,7 @@ const server = createServer(async (req, res) => {
         amount: newSub.amount,
         contactName: contact ? `${contact.firstName} ${contact.lastName}`.trim() : contactId
       });
-      broadcast('crm.subscription.created', newSub);
+      broadcastForActor('crm.subscription.created', newSub);
 
       return sendJson(res, 201, { success: true, subscription: newSub });
     }
@@ -4203,7 +4216,7 @@ const server = createServer(async (req, res) => {
 
       await saveState();
       auditLog('subscription.canceled', actor, { subId, plan: sub.plan });
-      broadcast('crm.subscription.updated', { subId, status: 'canceled' });
+      broadcastForActor('crm.subscription.updated', { subId, status: 'canceled' });
 
       triggerWorkflowExecution({
         agencyId: agency.id,
@@ -4229,7 +4242,7 @@ const server = createServer(async (req, res) => {
 
       await saveState();
       auditLog('subscription.resumed', actor, { subId, plan: sub.plan });
-      broadcast('crm.subscription.updated', { subId, status: 'active' });
+      broadcastForActor('crm.subscription.updated', { subId, status: 'active' });
 
       return sendJson(res, 200, { success: true, subscription: sub });
     }
@@ -4253,7 +4266,7 @@ const server = createServer(async (req, res) => {
 
       await saveState();
       auditLog(isPublished ? 'form.published' : 'form.unpublished', actor, { formId, name: form.name });
-      broadcast('crm.form.updated', { id: formId, published: isPublished, status: form.status });
+      broadcastForActor('crm.form.updated', { id: formId, published: isPublished, status: form.status });
 
       return sendJson(res, 200, { success: true, form });
     }
@@ -4289,7 +4302,7 @@ const server = createServer(async (req, res) => {
       site.updatedAt = new Date().toISOString();
       const actionName = site.published ? 'website.published' : 'website.unpublished';
       auditLog(actionName, actor, { siteId: site.id, name: site.name, published: site.published });
-      broadcast('crm.website.updated', { siteId: site.id, published: site.published, status: site.status });
+      broadcastForActor('crm.website.updated', { siteId: site.id, published: site.published, status: site.status });
       await saveState();
       return sendJson(res, 200, { success: true, published: site.published, status: site.status, site });
     }
@@ -4316,7 +4329,7 @@ const server = createServer(async (req, res) => {
       site.pages = Array.isArray(site.pages) ? [...site.pages, newPage] : [newPage];
       site.updatedAt = new Date().toISOString();
       auditLog('website.page_created', actor, { siteId: site.id, pageId: newPage.id, pageName: newPage.name });
-      broadcast('crm.website.page_created', { siteId: site.id, page: newPage });
+      broadcastForActor('crm.website.page_created', { siteId: site.id, page: newPage });
       await saveState();
       return sendJson(res, 201, { success: true, page: newPage, site });
     }
@@ -4336,7 +4349,7 @@ const server = createServer(async (req, res) => {
       }
       site.updatedAt = new Date().toISOString();
       auditLog('website.pages_reordered', actor, { siteId: site.id, pageCount: site.pages.length });
-      broadcast('crm.website.reordered', { siteId: site.id, pages: site.pages });
+      broadcastForActor('crm.website.reordered', { siteId: site.id, pages: site.pages });
       await saveState();
       return sendJson(res, 200, { success: true, pages: site.pages, site });
     }
@@ -4352,7 +4365,7 @@ const server = createServer(async (req, res) => {
         site.pages = (site.pages || []).filter(p => p.id !== pageId);
         site.updatedAt = new Date().toISOString();
         auditLog('website.page_deleted', actor, { siteId: site.id, pageId });
-        broadcast('crm.website.page_deleted', { siteId: site.id, pageId });
+        broadcastForActor('crm.website.page_deleted', { siteId: site.id, pageId });
         await saveState();
         return sendJson(res, 200, { success: true, remainingPages: site.pages.length, site });
       }
@@ -4396,7 +4409,7 @@ const server = createServer(async (req, res) => {
         await saveState();
 
         auditLog('membership.enrolled', actor, { courseId, contactId });
-        broadcast('membership.enrolled', { courseId, contactId });
+        broadcastForActor('membership.enrolled', { courseId, contactId });
 
         triggerWorkflowExecution({
           agencyId: agency.id,
@@ -4432,7 +4445,7 @@ const server = createServer(async (req, res) => {
 
       await saveState();
       auditLog('affiliate.commission_earned', actor, { code, commissionEarned });
-      broadcast('affiliate.conversion', { code, commissionEarned, totalPayout: affiliate.payout });
+      broadcastForActor('affiliate.conversion', { code, commissionEarned, totalPayout: affiliate.payout });
 
       triggerWorkflowExecution({
         agencyId: agency.id,
@@ -4480,7 +4493,7 @@ const server = createServer(async (req, res) => {
 
       await saveState();
       auditLog('affiliate.payout', actor, { affiliateId, paidAmount, code: affiliate.code, remainingBalance: affiliate.payout });
-      broadcast('affiliate.payout_settled', { affiliateId, paidAmount, remainingPayout: affiliate.payout, invoiceId });
+      broadcastForActor('affiliate.payout_settled', { affiliateId, paidAmount, remainingPayout: affiliate.payout, invoiceId });
 
       return sendJson(res, 200, {
         success: true,
@@ -4561,7 +4574,7 @@ const server = createServer(async (req, res) => {
       const resSubject = snippet.subject ? resolveTokensHelper(snippet.subject, agency, contact, actor.user?.email) : null;
 
       await saveState();
-      broadcast('snippet.used', { snippetId: snippet.id, uses: snippet.uses });
+      broadcastForActor('snippet.used', { snippetId: snippet.id, uses: snippet.uses });
 
       return sendJson(res, 200, {
         success: true,
@@ -4593,7 +4606,7 @@ const server = createServer(async (req, res) => {
       const resSubject = resolveTokensHelper(template.subject, agency, contact, actor.user?.email);
 
       await saveState();
-      broadcast('template.used', { templateId: template.id, uses: template.uses });
+      broadcastForActor('template.used', { templateId: template.id, uses: template.uses });
 
       return sendJson(res, 200, {
         success: true,
@@ -4626,7 +4639,7 @@ const server = createServer(async (req, res) => {
       await saveState();
 
       auditLog('review.replied', actor, { reviewId, contactName: review.contactName });
-      broadcast('review.replied', { id: review.id, reply, status: review.status, repliedAt: review.repliedAt });
+      broadcastForActor('review.replied', { id: review.id, reply, status: review.status, repliedAt: review.repliedAt });
 
       return sendJson(res, 200, { success: true, review });
     }
@@ -4689,7 +4702,7 @@ const server = createServer(async (req, res) => {
 
       await saveState();
       auditLog('review.requested', actor, { requestId: reqId, contactId, channel: reviewReq.channel, sendNow: isSendNow });
-      broadcast('review.requested', { request: reviewReq });
+      broadcastForActor('review.requested', { request: reviewReq });
 
       return sendJson(res, 201, { success: true, request: reviewReq });
     }
@@ -4730,7 +4743,7 @@ const server = createServer(async (req, res) => {
 
       await saveState();
       auditLog('review.request_sent', actor, { requestId: reqId, contactId: reviewReq.contactId });
-      broadcast('review.requested', { request: reviewReq });
+      broadcastForActor('review.requested', { request: reviewReq });
 
       return sendJson(res, 200, { success: true, request: reviewReq });
     }
@@ -4765,7 +4778,7 @@ const server = createServer(async (req, res) => {
 
       await saveState();
       auditLog('course.lesson_added', actor, { courseId, lessonId: lesson.id, title });
-      broadcast('course.lesson_added', { courseId, lesson });
+      broadcastForActor('course.lesson_added', { courseId, lesson });
 
       return sendJson(res, 201, { success: true, lesson, course });
     }
@@ -4791,7 +4804,7 @@ const server = createServer(async (req, res) => {
 
       await saveState();
       auditLog('course.curriculum_updated', actor, { courseId, lessonCount: course.lessons });
-      broadcast('course.curriculum_updated', { courseId, curriculum: course.curriculum });
+      broadcastForActor('course.curriculum_updated', { courseId, curriculum: course.curriculum });
 
       return sendJson(res, 200, { success: true, course });
     }
@@ -4811,7 +4824,7 @@ const server = createServer(async (req, res) => {
 
       await saveState();
       auditLog('course.published_updated', actor, { courseId, published: isPublished });
-      broadcast('course.published_updated', { courseId, published: isPublished });
+      broadcastForActor('course.published_updated', { courseId, published: isPublished });
 
       return sendJson(res, 200, { success: true, course });
     }
@@ -4863,7 +4876,7 @@ const server = createServer(async (req, res) => {
       state.records.media.push(asset);
       await saveState();
 
-      broadcast('media.uploaded', { asset });
+      broadcastForActor('media.uploaded', { asset });
       auditLog('media.uploaded', actor, { assetId, name, sizeKb });
 
       return sendJson(res, 201, { success: true, asset });
@@ -4882,7 +4895,7 @@ const server = createServer(async (req, res) => {
       if (state.mediaFiles) delete state.mediaFiles[assetId];
       await saveState();
 
-      broadcast('media.deleted', { assetId });
+      broadcastForActor('media.deleted', { assetId });
       auditLog('media.deleted', actor, { assetId, name: removed.name });
 
       return sendJson(res, 200, { success: true, asset: removed });
@@ -4901,7 +4914,7 @@ const server = createServer(async (req, res) => {
       blog.publishedAt = blog.publishedAt || new Date().toISOString();
       await saveState();
 
-      broadcast('blog.published', { blogId: blog.id, title: blog.title });
+      broadcastForActor('blog.published', { blogId: blog.id, title: blog.title });
       auditLog('blog.published', actor, { blogId: blog.id, title: blog.title });
 
       return sendJson(res, 200, { success: true, blog });
@@ -4920,7 +4933,7 @@ const server = createServer(async (req, res) => {
       contact.portalAccess = granted;
 
       await saveState();
-      broadcast('contact.portalAccess.updated', { contactId: contact.id, portalAccess: granted });
+      broadcastForActor('contact.portalAccess.updated', { contactId: contact.id, portalAccess: granted });
       auditLog('contact.portal_access', actor, { contactId: contact.id, granted });
 
       return sendJson(res, 200, { success: true, contactId: contact.id, portalAccess: granted });
@@ -4942,7 +4955,7 @@ const server = createServer(async (req, res) => {
       await saveState();
 
       auditLog('phone.call.handled', actor, { callId, handled: call.handled });
-      broadcast('phone.call.handled', { id: callId, handled: call.handled });
+      broadcastForActor('phone.call.handled', { id: callId, handled: call.handled });
 
       return sendJson(res, 200, { success: true, call });
     }
@@ -5033,7 +5046,7 @@ const server = createServer(async (req, res) => {
         campaignSid: registrationRecord.campaignSid,
         legalBusinessName
       });
-      broadcast('telephony.a2p.updated', registrationRecord);
+      broadcastForActor('telephony.a2p.updated', registrationRecord);
 
       return sendJson(res, 201, registrationRecord);
     }
@@ -5175,7 +5188,7 @@ const server = createServer(async (req, res) => {
       run.approvedBy = actor.user.name;
       run.finishedAt = new Date().toISOString();
       await saveState();
-      broadcast('workflow.execution.approved', { executionId: runId });
+      broadcastForActor('workflow.execution.approved', { executionId: runId }, { agencyId: run.agencyId, locationId: run.locationId });
       return sendJson(res, 200, { success: true, run });
     }
 
@@ -5235,7 +5248,7 @@ const server = createServer(async (req, res) => {
       }
       await saveState();
       auditLog('crm.contacts.bulk_tag', actor, { tag, count: updated });
-      broadcast('crm.contacts.bulk_updated', { tag, count: updated });
+      broadcastForActor('crm.contacts.bulk_updated', { tag, count: updated });
       return sendJson(res, 200, { success: true, updated });
     }
 
@@ -5269,7 +5282,7 @@ const server = createServer(async (req, res) => {
       }
       await saveState();
       auditLog('crm.contacts.import', actor, { count: imported.length });
-      broadcast('crm.contacts.imported', { count: imported.length });
+      broadcastForActor('crm.contacts.imported', { count: imported.length });
       return sendJson(res, 201, { success: true, imported: imported.length, contacts: imported.map(c => ({ id: c.id, name: `${c.firstName} ${c.lastName}`, email: c.email })) });
     }
 
@@ -5394,7 +5407,7 @@ const server = createServer(async (req, res) => {
       if (body.currency) agency.currency = body.currency.trim();
 
       await saveState();
-      broadcast('agency.profile.updated', { agencyId: agency.id, name: agency.name });
+      broadcastForActor('agency.profile.updated', { agencyId: agency.id, name: agency.name });
       auditLog('agency.profile.updated', actor, { agencyId: agency.id, name: agency.name });
 
       return sendJson(res, 200, {
@@ -5468,7 +5481,7 @@ const server = createServer(async (req, res) => {
       await saveState();
 
       auditLog('team.member_invited', actor, { memberId, name, email, role });
-      broadcast('agency.team.member_invited', { member });
+      broadcastForActor('agency.team.member_invited', { member });
 
       return sendJson(res, 201, { success: true, member });
     }
@@ -5488,7 +5501,7 @@ const server = createServer(async (req, res) => {
       await saveState();
 
       auditLog('team.role_updated', actor, { memberId, name: member.name, role });
-      broadcast('agency.team.role_updated', { memberId, role });
+      broadcastForActor('agency.team.role_updated', { memberId, role });
 
       return sendJson(res, 200, { success: true, member });
     }
@@ -5504,7 +5517,7 @@ const server = createServer(async (req, res) => {
       await saveState();
 
       auditLog('team.member_removed', actor, { memberId, name: removed.name });
-      broadcast('agency.team.member_removed', { memberId });
+      broadcastForActor('agency.team.member_removed', { memberId });
 
       return sendJson(res, 200, { success: true, member: removed });
     }
@@ -5584,7 +5597,7 @@ const server = createServer(async (req, res) => {
 
       await saveState();
       auditLog('agency.location.created', actor, { locationId: newLocId, name: newLocation.name });
-      broadcast('agency.location.created', newLocation);
+      broadcastForActor('agency.location.created', newLocation);
 
       return sendJson(res, 201, newLocation);
     }
@@ -5609,7 +5622,7 @@ const server = createServer(async (req, res) => {
 
       await saveState();
       auditLog('agency.location.updated', actor, { locationId: locId, updates: Object.keys(body) });
-      broadcast('agency.location.updated', loc);
+      broadcastForActor('agency.location.updated', loc);
 
       return sendJson(res, 200, loc);
     }
@@ -5630,7 +5643,7 @@ const server = createServer(async (req, res) => {
       await saveState();
 
       auditLog('agency.location.deleted', actor, { locationId: locId });
-      broadcast('agency.location.deleted', { locationId: locId });
+      broadcastForActor('agency.location.deleted', { locationId: locId });
 
       return sendJson(res, 200, { success: true, deletedId: locId });
     }
@@ -5719,7 +5732,7 @@ const server = createServer(async (req, res) => {
 
       await saveState();
       auditLog('agency.snapshot.created', actor, { snapshotId: newSnapshot.id, name: newSnapshot.name });
-      broadcast('agency.snapshot.created', { id: newSnapshot.id, name: newSnapshot.name });
+      broadcastForActor('agency.snapshot.created', { id: newSnapshot.id, name: newSnapshot.name });
 
       return sendJson(res, 201, newSnapshot);
     }
@@ -5833,7 +5846,7 @@ const server = createServer(async (req, res) => {
 
       await saveState();
       auditLog('agency.snapshot.deployed', actor, { snapshotId, targetLocationId: targetLocId, deployed });
-      broadcast('agency.snapshot.deployed', { snapshotId, targetLocationId: targetLocId, deployed });
+      broadcastForActor('agency.snapshot.deployed', { snapshotId, targetLocationId: targetLocId, deployed });
 
       return sendJson(res, 200, {
         success: true,
@@ -5936,7 +5949,7 @@ const server = createServer(async (req, res) => {
 
       await saveState();
       auditLog('agency.snapshot.synced', actor, { snapshotId, targetLocationId: targetLocId, selectedResources, synced });
-      broadcast('agency.snapshot.synced', { snapshotId, targetLocationId: targetLocId, synced });
+      broadcastForActor('agency.snapshot.synced', { snapshotId, targetLocationId: targetLocId, synced });
 
       return sendJson(res, 200, {
         success: true,
@@ -5982,7 +5995,7 @@ const server = createServer(async (req, res) => {
 
       await saveState();
       auditLog('agency.snapshot.restored', actor, { snapshotId, locationId: targetLocId });
-      broadcast('agency.snapshot.restored', { snapshotId, locationId: targetLocId });
+      broadcastForActor('agency.snapshot.restored', { snapshotId, locationId: targetLocId });
 
       return sendJson(res, 200, { success: true, restoredAt: new Date().toISOString() });
     }
@@ -5996,7 +6009,7 @@ const server = createServer(async (req, res) => {
       state.snapshots.splice(idx, 1);
       await saveState();
       auditLog('agency.snapshot.deleted', actor, { snapshotId });
-      broadcast('agency.snapshot.deleted', { snapshotId });
+      broadcastForActor('agency.snapshot.deleted', { snapshotId });
 
       return sendJson(res, 200, { success: true, deletedId: snapshotId });
     }
@@ -6048,7 +6061,7 @@ const server = createServer(async (req, res) => {
 
       await saveState();
       auditLog('integration.connected', actor, { integrationId, name: target.name });
-      broadcast('crm.integration.updated', { integrationId, connected: true });
+      broadcastForActor('crm.integration.updated', { integrationId, connected: true });
       return sendJson(res, 200, { success: true, integration: target });
     }
 
@@ -6068,7 +6081,7 @@ const server = createServer(async (req, res) => {
 
       await saveState();
       auditLog('integration.disconnected', actor, { integrationId, name: target.name });
-      broadcast('crm.integration.updated', { integrationId, connected: false });
+      broadcastForActor('crm.integration.updated', { integrationId, connected: false });
       return sendJson(res, 200, { success: true, integration: target });
     }
 
@@ -6172,7 +6185,7 @@ const server = createServer(async (req, res) => {
       state.records.knowledge.push(newDoc);
       await saveState();
       auditLog('ai.knowledge_added', actor, { docId: newDoc.id, title: newDoc.title });
-      broadcast('crm.knowledge.created', { docId: newDoc.id, title: newDoc.title });
+      broadcastForActor('crm.knowledge.created', { docId: newDoc.id, title: newDoc.title });
 
       return sendJson(res, 201, { success: true, document: newDoc });
     }
@@ -6570,7 +6583,7 @@ const server = createServer(async (req, res) => {
         await syncRelationalWrite(collectionName, 'create', newRecord, agency.id);
 
         auditLog(`crm.${collectionName}.created`, actor, { id: newRecord.id });
-        broadcast(`crm.${collectionName}.created`, { id: newRecord.id, ...newRecord });
+        broadcastForActor(`crm.${collectionName}.created`, { id: newRecord.id, ...newRecord });
 
         // Check if creating this record triggers a workflow
         if (collectionName === 'contacts') {
@@ -6610,7 +6623,7 @@ const server = createServer(async (req, res) => {
         await syncRelationalWrite(collectionName, 'update', updated, agency.id);
 
         auditLog(`crm.${collectionName}.updated`, actor, { id: recordId });
-        broadcast(`crm.${collectionName}.updated`, { id: recordId, ...updated });
+        broadcastForActor(`crm.${collectionName}.updated`, { id: recordId, ...updated });
 
         // Check stage move trigger
         if (collectionName === 'opportunities' && body.stage && body.stage !== previousRecord.stage) {
@@ -6643,7 +6656,7 @@ const server = createServer(async (req, res) => {
         await saveState();
         await syncRelationalWrite(collectionName, 'delete', deleted, agency.id);
         auditLog(`crm.${collectionName}.deleted`, actor, { id: recordId });
-        broadcast(`crm.${collectionName}.deleted`, { id: recordId });
+        broadcastForActor(`crm.${collectionName}.deleted`, { id: recordId });
         return sendJson(res, 200, { success: true, deleted });
       }
     }
@@ -6675,8 +6688,35 @@ await loadState();
 
 // Attach WebSocket server
 if (WebSocketServer) {
-  wss = new WebSocketServer({ server, path: '/ws' });
+  wss = new WebSocketServer({
+    server,
+    path: '/ws',
+    verifyClient: (info, done) => {
+      const actor = getActor(info.req);
+      let originAllowed = !isProd;
+      if (isProd) {
+        try {
+          originAllowed = Boolean(process.env.PUBLIC_BASE_URL) &&
+            info.origin === new URL(process.env.PUBLIC_BASE_URL).origin;
+        } catch {
+          originAllowed = false;
+        }
+      }
+
+      let requestedLocationId = '';
+      try {
+        requestedLocationId = new URL(info.req.url, 'http://localhost').searchParams.get('locationId') || '';
+      } catch {
+        requestedLocationId = '';
+      }
+      const scope = resolveWebSocketClientScope(actor, requestedLocationId);
+      if (!originAllowed || !scope) return done(false, 401, 'Unauthorized');
+      info.req.operzaScope = scope;
+      done(true);
+    }
+  });
   wss.on('connection', (ws, req) => {
+    ws.operzaScope = req.operzaScope;
     wsClients.add(ws);
     console.log(`[WS] Client connected (total: ${wsClients.size})`);
 
