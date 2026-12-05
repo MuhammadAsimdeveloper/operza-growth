@@ -39,7 +39,7 @@ export default function Conversations() {
       ws.onmessage = (event) => {
         try {
           const msg = JSON.parse(event.data);
-          if (msg.type === 'message.received' || msg.type === 'crm.conversation.message_received') {
+          if (msg.event === 'message.received' || msg.event === 'crm.conversation.message_received') {
             const data = msg.data || msg;
             if (data.contactName && data.content) {
               const matchedContact = state.contacts.find((ct) => `${ct.firstName} ${ct.lastName}`.trim().toLowerCase() === data.contactName.trim().toLowerCase());

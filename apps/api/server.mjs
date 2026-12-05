@@ -3589,7 +3589,7 @@ const server = createServer(async (req, res) => {
     const actor = getActor(req);
     if (!actor) return sendJson(res, 401, { error: 'Authentication required' });
     const { agency, activeLocation } = actor;
-    const broadcastForActor = (event, data) => broadcastForActor(event, data, actor);
+    const broadcastForActor = (event, data) => broadcast(event, data, actor);
 
     // ─── CSRF Validation on mutating requests ─────────────────────
     if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {

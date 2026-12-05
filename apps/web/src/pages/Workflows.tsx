@@ -302,7 +302,7 @@ export default function Workflows() {
       ws.onmessage = (event) => {
         try {
           const msg = JSON.parse(event.data);
-          if (msg.type && msg.type.startsWith('workflow.execution.')) {
+          if (msg.event && msg.event.startsWith('workflow.execution.')) {
             fetchRuns();
           }
         } catch {}
