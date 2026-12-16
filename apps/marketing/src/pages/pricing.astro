@@ -3,23 +3,40 @@ import MarketingLayout from '../layouts/MarketingLayout.astro';
 ---
 
 <MarketingLayout
-  title="Pricing — Operza Growth"
-  description="Transparent agency plans for Operza Growth CRM, Automation, Sites, and AI governance."
+  title="Plans — Operza Growth"
+  description="Review Operza Growth plan capabilities and the current beta pricing status."
   canonicalPath="/pricing"
 >
-  <h1>Plans &amp; Entitlements</h1>
-  <div class="grid">
-    <article class="card">
-      <h2>Starter</h2>
-      <p>Core CRM, pipelines, forms, tasks, and basic scheduling for small teams.</p>
-    </article>
-    <article class="card">
-      <h2>Growth</h2>
-      <p>Workflow Automation V2, Funnels &amp; Sites V2, custom domains, and AI Copilot governance.</p>
-    </article>
-    <article class="card">
-      <h2>Agency Scale</h2>
-      <p>Multi-location sub-accounts, custom domain SSL, Integration Hub SDK, and dedicated AI budget controls.</p>
-    </article>
-  </div>
+  <section class="intro" aria-labelledby="plans-title">
+    <p class="eyebrow">PLANS &amp; ENTITLEMENTS</p>
+    <h1 id="plans-title">A clear view of what is available.</h1>
+    <p class="lede">Operza Growth is in beta. Plan prices and billing are not published yet, so we won’t show estimates as official prices.</p>
+  </section>
+
+  <section class="notice" aria-labelledby="beta-title">
+    <h2 id="beta-title">Beta access</h2>
+    <p>Workspaces currently use development entitlements. Subscription checkout and automatic billing are not enabled. Availability and limits may change as the product moves toward launch.</p>
+  </section>
+
+  <section class="details" aria-labelledby="included-title">
+    <h2 id="included-title">Platform capabilities</h2>
+    <ul>
+      <li>Contacts, opportunities, tasks, and team workflows</li>
+      <li>Forms, funnels, websites, and appointment scheduling</li>
+      <li>Workflow and AI usage limits managed through workspace entitlements</li>
+      <li>External messaging requires provider configuration, consent, and policy approval; payment processing remains disabled pending compliance review</li>
+    </ul>
+  </section>
 </MarketingLayout>
+
+<style>
+  .intro { max-width: 760px; padding: clamp(2.5rem, 7vw, 5rem) 0 2rem; }
+  .eyebrow { margin: 0 0 0.8rem; color: #4f46e5; font-size: 0.75rem; font-weight: 750; letter-spacing: 0.12em; }
+  h1 { margin: 0 0 1rem; font-size: clamp(2.3rem, 5vw, 4rem); line-height: 1.08; letter-spacing: -0.045em; }
+  h2 { margin: 0 0 0.65rem; font-size: 1.25rem; }
+  .lede { max-width: 650px; margin: 0; color: #475569; font-size: 1.1rem; }
+  .notice, .details { max-width: 820px; margin: 1rem 0; padding: 1.4rem 1.5rem; border: 1px solid #c7d2fe; border-radius: 1rem; background: #eef2ff; }
+  .notice p { margin: 0; color: #334155; }
+  .details { border-color: #e2e8f0; background: #fff; }
+  ul { display: grid; gap: 0.65rem; margin: 1rem 0 0; padding-left: 1.25rem; color: #475569; }
+</style>
