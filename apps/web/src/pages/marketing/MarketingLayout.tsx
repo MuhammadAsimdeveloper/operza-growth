@@ -185,15 +185,6 @@ export function MarketingLayout() {
               Pricing
             </Link>
 
-            <Link
-              to="/academy"
-              style={{
-                ...styles.navLink,
-                ...(isActive('/academy') ? styles.navLinkActive : {}),
-              }}
-            >
-              Academy &amp; Certs
-            </Link>
 
             <Link
               to="/docs"
@@ -373,8 +364,6 @@ export function MarketingLayout() {
             <div>
               <h4 style={styles.footerHeading}>Resources</h4>
               <ul style={styles.footerList}>
-                <li><Link to="/academy" style={styles.footerLink}>Operza Cloud Academy</Link></li>
-                <li><Link to="/certification" style={styles.footerLink}>Verified Credentials</Link></li>
                 <li><Link to="/docs" style={styles.footerLink}>Developer Documentation</Link></li>
                 <li><Link to="/blog" style={styles.footerLink}>Agency Scaling Guides</Link></li>
                 <li><Link to="/pricing" style={styles.footerLink}>SaaS Pricing Matrix</Link></li>

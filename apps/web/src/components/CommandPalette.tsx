@@ -139,13 +139,6 @@ export function CommandPalette() {
       run: () => navigate('/apps'),
     },
     {
-      id: 'nav-academy',
-      category: 'Navigation',
-      title: 'Operza Mastery Academy',
-      description: 'Complete video course certification and hands-on labs',
-      icon: 'book',
-      run: () => navigate('/academy'),
-    },
     {
       id: 'nav-settings',
       category: 'Navigation',

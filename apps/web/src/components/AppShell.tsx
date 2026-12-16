@@ -143,7 +143,6 @@ function Sidebar({
       label: 'Client Experience & LMS',
       icon: 'book',
       items: [
-        { to: '/academy', label: 'Operza Cloud Academy', icon: 'graduation-cap', badge: 'AWS-Grade' },
         { to: '/portal', label: 'Client Portal Hub', icon: 'globe' },
         { to: '/memberships', label: 'Memberships & Courses', icon: 'book' },
         { to: '/reporting', label: 'Reporting & Analytics', icon: 'chart' },
