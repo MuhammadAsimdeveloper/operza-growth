@@ -33,7 +33,7 @@ export function MarketingLayout() {
 
       {/* ─── Semantic Navigation Header ─── */}
       <header style={styles.header}>
-        <div style={styles.navContainer}>
+        <div className="marketing-nav-container" style={styles.navContainer}>
           {/* Brand Logo */}
           <Link
             to="/"
@@ -50,7 +50,7 @@ export function MarketingLayout() {
           </Link>
 
           {/* Desktop Nav Links */}
-          <nav style={styles.desktopNav} aria-label="Main Navigation">
+          <nav className="marketing-desktop-nav" style={styles.desktopNav} aria-label="Main Navigation">
             <div
               style={styles.dropdownWrap}
               onMouseEnter={() => setPlatformDropdown(true)}
@@ -218,7 +218,7 @@ export function MarketingLayout() {
           </nav>
 
           {/* Action CTAs */}
-          <div style={styles.actions}>
+          <div className="marketing-actions" style={styles.actions}>
             {isAuthenticated ? (
               <Link
                 to="/"
@@ -245,6 +245,7 @@ export function MarketingLayout() {
             {/* Mobile Hamburger Button */}
             <button
               type="button"
+              className="marketing-mobile-toggle"
               style={styles.mobileToggle}
               aria-label="Toggle navigation menu"
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
@@ -256,7 +257,7 @@ export function MarketingLayout() {
 
         {/* Mobile Navigation Drawer */}
         {mobileMenuOpen && (
-          <div style={styles.mobileDrawer}>
+          <div className="marketing-mobile-drawer" style={styles.mobileDrawer}>
             <Link to="/platform/crm" style={styles.mobileLink} onClick={() => setMobileMenuOpen(false)}>
               Agency CRM
             </Link>

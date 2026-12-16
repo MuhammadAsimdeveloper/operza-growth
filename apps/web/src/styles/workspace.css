@@ -479,3 +479,23 @@ body{width:100%;overflow-x:hidden}
 .marketing-footer-inner,.marketing-footer-links{min-width:0}
 @media(max-width:900px){.marketing-footer-inner{grid-template-columns:minmax(0,1fr)!important;gap:30px!important}.marketing-footer-links{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:20px!important}}
 @media(max-width:520px){.marketing-footer-inner{padding-inline:16px!important}.marketing-footer-links{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:14px!important}}
+
+
+/* Keep generic page grids and shared marketing navigation usable at tablet widths. */
+@media(max-width:1080px){
+  .grid--4{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .grid--sidebar{grid-template-columns:minmax(0,1fr) minmax(240px,300px)}
+}
+@media(max-width:760px){
+  .grid--sidebar,.grid--2,.grid--3,.grid--4{grid-template-columns:minmax(0,1fr)}
+  .row:not(.row--between){flex-wrap:wrap}
+  .marketing-desktop-nav{display:none!important}
+  .marketing-mobile-toggle{display:inline-flex!important;align-items:center;justify-content:center}
+  .marketing-nav-container{gap:12px!important;padding:12px 16px!important}
+  .marketing-actions{gap:8px!important}
+}
+@media(max-width:520px){
+  .marketing-nav-container{padding-inline:12px!important}
+  .marketing-actions>a{display:none!important}
+  .marketing-mobile-toggle{display:inline-flex!important}
+}
