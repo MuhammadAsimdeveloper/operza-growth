@@ -52,11 +52,18 @@ export function synthesizeCognitiveResponse(messages = [], options = {}) {
         name: 'search_contacts',
         arguments: { query: queryMatch ? queryMatch[1] : userPrompt }
       });
-    } else if (lower.includes('create contact') || lower.includes('add contact') || lower.includes('new contact') || lower.includes('new lead') || lower.includes('sarah connor')) {
+    } else if (lower.includes('create contact') || lower.includes('add contact') || lower.includes('new contact') || lower.includes('new lead')) {
       const emailMatch = userPrompt.match(/[\w.-]+@[\w.-]+\.\w+/);
       const nameMatch = userPrompt.match(/(?:contact|lead|named)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)/i);
       const companyMatch = userPrompt.match(/company\s+(?:is\s+)?([A-Za-z0-9&.\s]+?)(?:$|\s+(?:with|and|email))/i);
-      const fullName = nameMatch ? nameMatch[1].trim() : 'Sarah Connor';
+      if (!nameMatch || !emailMatch) {
+        return {
+          text: 'To prepare a contact proposal, please provide the contact’s full name and email address. I will not invent contact details.',
+          toolCalls: [],
+          usage: { promptTokens: 24, completionTokens: 22, totalTokens: 46 }
+        };
+      }
+      const fullName = nameMatch[1].trim();
       const [firstName, ...rest] = fullName.split(' ');
       toolCalls.push({
         id: `call_${randomUUID().slice(0, 8)}`,
@@ -65,8 +72,8 @@ export function synthesizeCognitiveResponse(messages = [], options = {}) {
           firstName,
           lastName: rest.join(' '),
           name: fullName,
-          email: emailMatch ? emailMatch[0] : 'sarah@skynet-defense.com',
-          company: companyMatch ? companyMatch[1].trim() : 'Cyberdyne Systems',
+          email: emailMatch[0],
+          ...(companyMatch ? { company: companyMatch[1].trim() } : {}),
           tags: ['copilot-lead']
         }
       });
@@ -78,16 +85,32 @@ export function synthesizeCognitiveResponse(messages = [], options = {}) {
       });
     } else if (lower.includes('create campaign') || lower.includes('campaign named')) {
       const campMatch = userPrompt.match(/(?:campaign)(?:\s+(?:named|called|for))?\s+["']?([^"'\n]+?)["']?$/i);
+      if (!campMatch || !campMatch[1].trim()) {
+        return {
+          text: 'What name should I use for this campaign? I need the campaign name before preparing an action proposal.',
+          toolCalls: [],
+          usage: { promptTokens: 18, completionTokens: 22, totalTokens: 40 }
+        };
+      }
       toolCalls.push({
         id: `call_${randomUUID().slice(0, 8)}`,
         name: 'create_campaign',
         arguments: { name: campMatch ? campMatch[1].trim() : 'Enterprise Outreach Campaign' }
       });
     } else if (lower.includes('create payment link') || lower.includes('payment link for')) {
+      const amountMatch = userPrompt.match(/(?:amount\s*(?:is|of)?|for)\s*(?:USD|PKR)?\s*[$€£]?\s*([\d,]+(?:\.\d{1,2})?)/i);
+      const amount = amountMatch ? Number(amountMatch[1].replace(/,/g, '')) : NaN;
+      if (!Number.isFinite(amount) || amount <= 0) {
+        return {
+          text: 'What amount should the payment link request? I will not assume a price.',
+          toolCalls: [],
+          usage: { promptTokens: 16, completionTokens: 18, totalTokens: 34 }
+        };
+      }
       toolCalls.push({
         id: `call_${randomUUID().slice(0, 8)}`,
         name: 'create_payment_link',
-        arguments: { name: 'Enterprise Tier Subscription', amount: 3500 }
+        arguments: { name: 'Requested payment link', amount }
       });
     } else if (lower.includes('generate api key') || lower.includes('api key for')) {
       toolCalls.push({
@@ -97,6 +120,13 @@ export function synthesizeCognitiveResponse(messages = [], options = {}) {
       });
     } else if (lower.includes('trigger workflow') || lower.includes('run workflow')) {
       const wfMatch = userPrompt.match(/(?:workflow)\s+["']?([^"'\n]+?)["']?$/i);
+      if (!wfMatch || !wfMatch[1].trim()) {
+        return {
+          text: 'Which workflow should I trigger? Please provide its name so I can target the correct workflow.',
+          toolCalls: [],
+          usage: { promptTokens: 16, completionTokens: 20, totalTokens: 36 }
+        };
+      }
       toolCalls.push({
         id: `call_${randomUUID().slice(0, 8)}`,
         name: 'trigger_workflow',
@@ -157,11 +187,11 @@ export function synthesizeCognitiveResponse(messages = [], options = {}) {
       };
     }
 
-    // A5. Roman Urdu: General Advisory Fallback
+    // A5. Roman Urdu clarification fallback.
     return {
-      text: `Aapke is sawal ke mutabiq, Operza ke zariye aap apne business operations ko streamline aur automated bana sakte hain.\n\n1. Sab se pehle **Contacts** (\`/contacts\`) mein apna database organize karein.\n2. **Workflows** (\`/workflows\`) ke zariye automated messages aur follow-up triggers set karein.\n3. Agar sales ya landing page ka masla hai toh **Funnels** (\`/funnels\`) mein naya page banayein.\n\nAap mazeed wazahat dein ke aap kis specific step mein madad chahte hain, main foran guide kar deta hoon.`,
+      text: 'Mujhe aapke sawal ka maqsad wazeh nahi hua. Meherbani karke batayein ke aap Operza ke kis feature ya kis business maslay ke baare mein pooch rahe hain. Main andaza laga kar ghair mutaliq jawab nahi dena chahta.',
       toolCalls: [],
-      usage: { promptTokens: 35, completionTokens: 100, totalTokens: 135 }
+      usage: { promptTokens: 20, completionTokens: 28, totalTokens: 48 }
     };
   }
 
@@ -361,15 +391,11 @@ export function synthesizeCognitiveResponse(messages = [], options = {}) {
   }
 
   // ─────────────────────────────────────────────────────────────
-  // K. DYNAMIC ADVISORY SYNTHESIZER (ZERO REPETITIVE GREETINGS!)
-  // ─────────────────────────────────────────────────────────────
-  // For any unique or unclassified query, dynamically synthesize a consultative,
-  // multi-step answer addressing the core nouns and verbs in the prompt.
-  const promptKeywords = userPrompt.split(/\s+/).filter(w => w.length > 3).slice(0, 5).join(' ');
-
+  // K. Honest fallback for requests that do not match supported offline intents.
+  // This provider uses deterministic rules; it is not a general-purpose LLM.
   return {
-    text: `Here is strategic guidance regarding **${promptKeywords || 'your operational request'}** within Operza:\n\n1. **Strategic Assessment:**\n   - To achieve this effectively, align your objective with a clear conversion or operational metric (such as response time, retention, or deal velocity).\n\n2. **Recommended Action Steps:**\n   - **Step A (Data & Setup):** Ensure relevant customer records and tags are organized in **Contacts** (\`/contacts\`) or segmented in **Smart Lists** (\`/smart-lists\`).\n   - **Step B (Automation):** Automate the repetitive follow-up or routing logic through **Visual Workflows** (\`/workflows\`) to eliminate manual bottlenecks.\n   - **Step C (Conversion & Visibility):** Deploy dedicated landing pages in **Funnels** (\`/funnels\`) or monitor performance metrics in your **Command Center** (\`/command-center\`).\n\n3. **Execution Support:**\n   - If you would like me to draft specific copy, generate an approval proposal, or configure a workflow trigger for this task, let me know the key parameters!`,
+    text: 'I do not have enough relevant context to answer that reliably. I can help with Operza features, workspace setup, CRM, workflows, funnels, and the business guidance covered by this assistant. Please rephrase the question or tell me which Operza module you are working in.',
     toolCalls: [],
-    usage: { promptTokens: 40, completionTokens: 140, totalTokens: 180 }
+    usage: { promptTokens: 24, completionTokens: 38, totalTokens: 62 }
   };
 }

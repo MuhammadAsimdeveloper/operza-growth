@@ -6,7 +6,8 @@ import {
   RAGEngine,
   ToolRegistry,
   CopilotService,
-  TestMockProvider
+  TestMockProvider,
+  synthesizeCognitiveResponse
 } from '../src/copilot/index.mjs';
 
 test('resolveAIProvider returns TestMockProvider in test environment', () => {
@@ -180,4 +181,49 @@ test('CopilotService chatStream yields tokens and done event', async () => {
   assert.ok(doneChunk.completeText.length > 10);
 
   service.destroy();
+});
+
+
+test('offline fallback asks for clarification instead of returning unrelated Operza advice', () => {
+  const result = synthesizeCognitiveResponse([
+    { role: 'user', content: 'What is the capital of France?' }
+  ]);
+  assert.match(result.text, /not have enough relevant context/i);
+  assert.doesNotMatch(result.text, /\\/contacts|\\/workflows|\\/funnels/);
+  assert.equal(result.toolCalls.length, 0);
+});
+
+test('Copilot never invents contact details for an incomplete create-contact request', () => {
+  const result = synthesizeCognitiveResponse(
+    [{ role: 'user', content: 'Create a contact' }],
+    { tools: [{ name: 'create_contact' }] }
+  );
+  assert.equal(result.toolCalls.length, 0);
+  assert.match(result.text, /full name and email address/i);
+  assert.doesNotMatch(result.text, /Sarah Connor|skynet-defense|Cyberdyne/i);
+});
+
+test('Copilot never invents an amount for a payment-link proposal', () => {
+  const result = synthesizeCognitiveResponse(
+    [{ role: 'user', content: 'Create a payment link' }],
+    { tools: [{ name: 'create_payment_link' }] }
+  );
+  assert.equal(result.toolCalls.length, 0);
+  assert.match(result.text, /what amount/i);
+  assert.doesNotMatch(result.text, /3500/);
+});
+
+test('RAG rejects documents that only share noisy character n-grams', () => {
+  const rag = new RAGEngine();
+  const results = rag.searchKnowledge({
+    query: 'What is the weather forecast in Paris?',
+    agencyId: 'agency-a',
+    documents: [{
+      id: 'doc-a',
+      agencyId: 'agency-a',
+      title: 'Invoice Reconciliation',
+      chunks: [{ id: 'chunk-a', text: 'Quarterly invoice reconciliation and payment ledger procedures.' }]
+    }]
+  });
+  assert.deepEqual(results, []);
 });

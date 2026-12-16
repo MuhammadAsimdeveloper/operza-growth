@@ -15,6 +15,14 @@
 
 import { randomUUID } from 'node:crypto';
 
+const STOP_WORDS = new Set([
+  'a', 'an', 'and', 'are', 'as', 'at', 'be', 'but', 'by', 'can', 'do',
+  'for', 'from', 'how', 'i', 'in', 'is', 'it', 'me', 'my', 'of', 'on',
+  'or', 'our', 'please', 'the', 'their', 'them', 'there', 'this', 'to',
+  'was', 'we', 'what', 'when', 'where', 'which', 'who', 'why', 'with',
+  'you', 'your'
+]);
+
 /**
  * Tokenizes text into normalized word tokens.
  * @param {string} text
@@ -25,7 +33,7 @@ export function tokenize(text = '') {
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s_-]/gu, ' ')
     .split(/\s+/)
-    .filter((w) => w.length > 1);
+    .filter((w) => w.length > 1 && !STOP_WORDS.has(w));
 }
 
 /**
@@ -220,6 +228,11 @@ export class RAGEngine {
           }
         }
         const lexicalScore = queryTokens.length > 0 ? (matchedTerms / queryTokens.length) : 0;
+
+        // Character n-gram vectors are a lightweight approximation, not true
+        // semantic embeddings. Do not surface a private document without at
+        // least one meaningful lexical match to the user's actual question.
+        if (matchedTerms === 0) continue;
 
         // 2. Semantic vector cosine similarity
         const semanticScore = cosineSimilarity(queryVector, chunkVector);
