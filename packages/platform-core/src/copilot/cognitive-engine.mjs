@@ -52,7 +52,7 @@ export function synthesizeCognitiveResponse(messages = [], options = {}) {
         name: 'search_contacts',
         arguments: { query: queryMatch ? queryMatch[1] : userPrompt }
       });
-    } else if (lower.includes('create contact') || lower.includes('add contact') || lower.includes('new contact') || lower.includes('new lead')) {
+    } else if (/(?:create|add)\\s+(?:(?:a|an)\\s+)?(?:new\\s+)?(?:contact|lead)\\b|new\\s+(?:contact|lead)\\b/i.test(lower)) {
       const emailMatch = userPrompt.match(/[\w.-]+@[\w.-]+\.\w+/);
       const nameMatch = userPrompt.match(/(?:contact|lead|named)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)/i);
       const companyMatch = userPrompt.match(/company\s+(?:is\s+)?([A-Za-z0-9&.\s]+?)(?:$|\s+(?:with|and|email))/i);
@@ -83,7 +83,7 @@ export function synthesizeCognitiveResponse(messages = [], options = {}) {
         name: 'get_pipeline_summary',
         arguments: {}
       });
-    } else if (lower.includes('create campaign') || lower.includes('campaign named')) {
+    } else if (/(?:create|launch)\\s+(?:(?:a|an)\\s+)?campaign\\b|campaign\\s+(?:named|called)\\b/i.test(lower)) {
       const campMatch = userPrompt.match(/(?:campaign)(?:\s+(?:named|called|for))?\s+["']?([^"'\n]+?)["']?$/i);
       if (!campMatch || !campMatch[1].trim()) {
         return {
@@ -97,7 +97,7 @@ export function synthesizeCognitiveResponse(messages = [], options = {}) {
         name: 'create_campaign',
         arguments: { name: campMatch ? campMatch[1].trim() : 'Enterprise Outreach Campaign' }
       });
-    } else if (lower.includes('create payment link') || lower.includes('payment link for')) {
+    } else if (/(?:create|generate)\\s+(?:(?:a|an)\\s+)?payment link\\b|payment link for\\b/i.test(lower)) {
       const amountMatch = userPrompt.match(/(?:amount\s*(?:is|of)?|for)\s*(?:USD|PKR)?\s*[$€£]?\s*([\d,]+(?:\.\d{1,2})?)/i);
       const amount = amountMatch ? Number(amountMatch[1].replace(/,/g, '')) : NaN;
       if (!Number.isFinite(amount) || amount <= 0) {

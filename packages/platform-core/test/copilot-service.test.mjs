@@ -227,3 +227,31 @@ test('RAG rejects documents that only share noisy character n-grams', () => {
   });
   assert.deepEqual(results, []);
 });
+
+
+test('Copilot recognises natural create-a-contact phrasing and asks for required details', () => {
+  const result = synthesizeCognitiveResponse(
+    [{ role: 'user', content: 'Create a contact' }],
+    { tools: [{ name: 'create_contact' }] }
+  );
+  assert.equal(result.toolCalls.length, 0);
+  assert.match(result.text, /full name and email address/i);
+});
+
+test('Copilot recognises natural create-a-payment-link phrasing and asks for the amount', () => {
+  const result = synthesizeCognitiveResponse(
+    [{ role: 'user', content: 'Create a payment link' }],
+    { tools: [{ name: 'create_payment_link' }] }
+  );
+  assert.equal(result.toolCalls.length, 0);
+  assert.match(result.text, /what amount/i);
+});
+
+test('Copilot uses an explicitly supplied amount in a payment-link proposal', () => {
+  const result = synthesizeCognitiveResponse(
+    [{ role: 'user', content: 'Create a payment link for PKR 3,500' }],
+    { tools: [{ name: 'create_payment_link' }] }
+  );
+  assert.equal(result.toolCalls.length, 1);
+  assert.equal(result.toolCalls[0].arguments.amount, 3500);
+});
