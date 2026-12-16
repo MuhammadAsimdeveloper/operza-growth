@@ -272,3 +272,16 @@ test('offline cognitive engine does not return generic business tips for unrelat
   assert.match(result.text, /No tengo contexto suficiente/);
   assert.doesNotMatch(result.text, /\/workflows|\/contacts|\/funnels/);
 });
+
+
+test('knowledge-base answers do not append unrelated billing or agreement suggestions', () => {
+  const result = synthesizeCognitiveResponse([
+    {
+      role: 'system',
+      content: '=== VERIFIED KNOWLEDGE BASE DOCUMENTS (RETRIEVED CONTEXT) ===\\n[Source: "Webhook Guide" | score: 0.9]\\nUse a signed webhook to verify each incoming event.'
+    },
+    { role: 'user', content: 'How should I verify an incoming webhook?' }
+  ]);
+  assert.match(result.text, /signed webhook/);
+  assert.doesNotMatch(result.text, /client agreement|automated billing|\\/payments/);
+});

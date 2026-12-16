@@ -36,7 +36,7 @@ export function synthesizeCognitiveResponse(messages = [], options = {}) {
       const docTitle = match[1];
       const docSnippet = match[2].trim();
       return {
-        text: `Based on your agency knowledge base ("${docTitle}"):\n\n${docSnippet}\n\nThis information is verified from your uploaded documentation. Let me know if you would like me to draft a client agreement or set up automated billing in Commerce (\`/payments\`).`,
+        text: `Relevant information from your agency knowledge base ("${docTitle}"):\n\n${docSnippet}`,
         toolCalls: [],
         usage: { promptTokens: 60, completionTokens: 50, totalTokens: 110 }
       };
@@ -95,7 +95,7 @@ export function synthesizeCognitiveResponse(messages = [], options = {}) {
       toolCalls.push({
         id: `call_${randomUUID().slice(0, 8)}`,
         name: 'create_campaign',
-        arguments: { name: campMatch ? campMatch[1].trim() : 'Enterprise Outreach Campaign' }
+        arguments: { name: campMatch[1].trim() }
       });
     } else if (/(?:create|generate)\s+(?:(?:a|an)\s+)?payment link\b|payment link for\b/i.test(lower)) {
       const amountMatch = userPrompt.match(/(?:amount\s*(?:is|of)?|for)\s*(?:USD|PKR)?\s*[$€£]?\s*([\d,]+(?:\.\d{1,2})?)/i);
