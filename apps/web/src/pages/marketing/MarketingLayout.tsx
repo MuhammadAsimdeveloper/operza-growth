@@ -13,7 +13,7 @@ export function MarketingLayout() {
   const isActive = (path: string) => location.pathname === path;
 
   return (
-    <div style={styles.shell}>
+    <div className="marketing-shell" style={styles.shell}>
       {/* ─── Top Global Announcement / Trust Bar ─── */}
       <div style={styles.topAnnouncement}>
         <div style={styles.announcementInner}>
@@ -308,13 +308,13 @@ export function MarketingLayout() {
       </header>
 
       {/* ─── Main Content Slot ─── */}
-      <main style={styles.main}>
+      <main className="marketing-main" style={styles.main}>
         <Outlet />
       </main>
 
       {/* ─── Semantic Footer ─── */}
       <footer style={styles.footer}>
-        <div style={styles.footerInner}>
+        <div className="marketing-footer-inner" style={styles.footerInner}>
           {/* Brand Col */}
           <div style={styles.footerBrandCol}>
             <Link to="/" style={styles.brand}>
@@ -337,7 +337,7 @@ export function MarketingLayout() {
           </div>
 
           {/* Links Cols */}
-          <div style={styles.footerLinksGrid}>
+          <div className="marketing-footer-links" style={styles.footerLinksGrid}>
             <div>
               <h4 style={styles.footerHeading}>Platform</h4>
               <ul style={styles.footerList}>
