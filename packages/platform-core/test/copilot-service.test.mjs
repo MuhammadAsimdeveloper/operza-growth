@@ -189,7 +189,7 @@ test('offline fallback asks for clarification instead of returning unrelated Ope
     { role: 'user', content: 'What is the capital of France?' }
   ]);
   assert.match(result.text, /not have enough relevant context/i);
-  assert.doesNotMatch(result.text, /\\/contacts|\\/workflows|\\/funnels/);
+  assert.equal(['/contacts', '/workflows', '/funnels'].some((path) => result.text.includes(path)), false);
   assert.equal(result.toolCalls.length, 0);
 });
 
@@ -278,10 +278,15 @@ test('knowledge-base answers do not append unrelated billing or agreement sugges
   const result = synthesizeCognitiveResponse([
     {
       role: 'system',
-      content: '=== VERIFIED KNOWLEDGE BASE DOCUMENTS (RETRIEVED CONTEXT) ===\\n[Source: "Webhook Guide" | score: 0.9]\\nUse a signed webhook to verify each incoming event.'
+      content: '=== VERIFIED KNOWLEDGE BASE DOCUMENTS (RETRIEVED CONTEXT) ===\n[Source: "Webhook Guide" | score: 0.9]\nUse a signed webhook to verify each incoming event.'
     },
     { role: 'user', content: 'How should I verify an incoming webhook?' }
   ]);
   assert.match(result.text, /signed webhook/);
-  assert.doesNotMatch(result.text, /client agreement|automated billing|\\/payments/);
+  assert.equal(
+    result.text.includes('client agreement') ||
+    result.text.includes('automated billing') ||
+    result.text.includes('/payments'),
+    false
+  );
 });
