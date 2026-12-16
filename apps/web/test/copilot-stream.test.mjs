@@ -19,7 +19,7 @@ test('SSE parser retains a frame split across multiple network chunks', () => {
 test('SSE parser handles CRLF and multiple events in one network chunk', () => {
   const input = [
     'data: {"type":"token","token":"A"}', '',
-    'data: {"type":"token","token":"B"}', ''
+    'data: {"type":"token","token":"B"}', '', ''
   ].join('\r\n');
   const parsed = extractSseEvents(input);
   assert.deepEqual(parsed.events, [
@@ -33,4 +33,10 @@ test('SSE parser flushes a final event without a trailing blank line', () => {
   const parsed = extractSseEvents('data: {"type":"done","completeText":"finished"}', true);
   assert.deepEqual(parsed.events, [{ type: 'done', completeText: 'finished' }]);
   assert.equal(parsed.remainder, '');
+});
+
+
+test('SSE parser recognises the standard stream terminator', () => {
+  const parsed = extractSseEvents('data: [DONE]\\n\\n');
+  assert.deepEqual(parsed.events, [{ type: 'done', done: true }]);
 });
