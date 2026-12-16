@@ -52,7 +52,7 @@ export function synthesizeCognitiveResponse(messages = [], options = {}) {
         name: 'search_contacts',
         arguments: { query: queryMatch ? queryMatch[1] : userPrompt }
       });
-    } else if (/(?:create|add)\\s+(?:(?:a|an)\\s+)?(?:new\\s+)?(?:contact|lead)\\b|new\\s+(?:contact|lead)\\b/i.test(lower)) {
+    } else if (/(?:create|add)\s+(?:(?:a|an)\s+)?(?:new\s+)?(?:contact|lead)\b|new\s+(?:contact|lead)\b/i.test(lower)) {
       const emailMatch = userPrompt.match(/[\w.-]+@[\w.-]+\.\w+/);
       const nameMatch = userPrompt.match(/(?:contact|lead|named)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)/i);
       const companyMatch = userPrompt.match(/company\s+(?:is\s+)?([A-Za-z0-9&.\s]+?)(?:$|\s+(?:with|and|email))/i);
@@ -83,7 +83,7 @@ export function synthesizeCognitiveResponse(messages = [], options = {}) {
         name: 'get_pipeline_summary',
         arguments: {}
       });
-    } else if (/(?:create|launch)\\s+(?:(?:a|an)\\s+)?campaign\\b|campaign\\s+(?:named|called)\\b/i.test(lower)) {
+    } else if (/(?:create|launch)\s+(?:(?:a|an)\s+)?campaign\b|campaign\s+(?:named|called)\b/i.test(lower)) {
       const campMatch = userPrompt.match(/(?:campaign)(?:\s+(?:named|called|for))?\s+["']?([^"'\n]+?)["']?$/i);
       if (!campMatch || !campMatch[1].trim()) {
         return {
@@ -97,7 +97,7 @@ export function synthesizeCognitiveResponse(messages = [], options = {}) {
         name: 'create_campaign',
         arguments: { name: campMatch ? campMatch[1].trim() : 'Enterprise Outreach Campaign' }
       });
-    } else if (/(?:create|generate)\\s+(?:(?:a|an)\\s+)?payment link\\b|payment link for\\b/i.test(lower)) {
+    } else if (/(?:create|generate)\s+(?:(?:a|an)\s+)?payment link\b|payment link for\b/i.test(lower)) {
       const amountMatch = userPrompt.match(/(?:amount\s*(?:is|of)?|for)\s*(?:USD|PKR)?\s*[$€£]?\s*([\d,]+(?:\.\d{1,2})?)/i);
       const amount = amountMatch ? Number(amountMatch[1].replace(/,/g, '')) : NaN;
       if (!Number.isFinite(amount) || amount <= 0) {
@@ -179,7 +179,7 @@ export function synthesizeCognitiveResponse(messages = [], options = {}) {
     }
 
     // A4. Roman Urdu: Operza Platform Overview
-    if (/operza|kya hai|features|options|faida|system/i.test(lower)) {
+    if (/operza|kya hai|features|options|faida/i.test(lower)) {
       return {
         text: `Operza ek complete **Unified Business Operating System** hai jo aapke business ke tamam zaroori tools ko ek jagah jor deta hai:\n\n- **CRM & Contacts (\`/contacts\`):** Tamam leads, customer notes, tags aur activity history.\n- **Visual Workflows (\`/workflows\`):** n8n-style 2D canvas jahan WhatsApp, SMS, emails aur automated rules set hote hain.\n- **Marketing & Funnels (\`/funnels\`, \`/campaigns\`):** High-converting landing pages aur email marketing.\n- **Omnichannel Conversations (\`/conversations\`):** WhatsApp, SMS aur web chat ek hi unified inbox mein.\n- **Phone & Calling (\`/phone\`):** WebRTC calling, call recording aur virtual phone numbers.\n- **Commerce & Billing (\`/payments\`, \`/store\`):** Stripe invoices, payment links aur subscriptions.\n\nAap abhi kaunsa feature setup karna chahte hain?`,
         toolCalls: [],
@@ -196,94 +196,78 @@ export function synthesizeCognitiveResponse(messages = [], options = {}) {
   }
 
   // ─────────────────────────────────────────────────────────────
-  // B. URDU SCRIPT COMPREHENSION
-  // ─────────────────────────────────────────────────────────────
-  if (/[\u0600-\u06FF]/.test(userPrompt) && /(کیسے|کہاں|مدد|کیا|ہے|ہیں|بزنس|کاروبار|ورک|فلو|میسج|گاہک|سیل)/i.test(userPrompt)) {
+  // B. URDU SCRIPT CLARIFICATION
+  if (/[؀-ۿ]/.test(userPrompt) && /(کیسے|کہاں|مدد|کیا|ہے|ہیں|بزنس|کاروبار|ورک|فلو|میسج|گاہک|سیل|آج|موسم|آپ|مجھے)/i.test(userPrompt)) {
     return {
-      text: `آپ کے کاروبار کو وسعت دینے اور روزمرہ کے کاموں کو سنبھالنے کے لیے اوپر زا (Operza) کے یہ ماڈیولز دستیاب ہیں:\n\n1. **خودکار ورک فلو (\`/workflows\`):** گاہک کے رابطہ کرتے ہی فوری خودکار جواب اور پائپ لائن اپ ڈیٹ روانہ کریں۔\n2. **ان باکس اور پیغامات (\`/conversations\`):** تمام میسجز، ای میلز اور واٹس ایپ ایک جگہ دیکھیں اور جواب دیں۔\n3. **سی آر ایم اور رابطے (\`/contacts\`):** ہر کسٹمر کی ہسٹری، نوٹس اور ٹیگز مینیج کریں۔\n4. **مارکیٹنگ فنلز (\`/funnels\`):** اپنے گاہکوں کے لیے پرکشش لینڈنگ پیجز بنائیں۔\n\nآپ کو کس شعبے میں رہنمائی درکار ہے؟ میں آپ کے لیے مکمل لائحہ عمل تیار کر سکتا ہوں۔`,
+      text: 'آپ کا سوال واضح نہیں ہے۔ براہ کرم بتائیں کہ آپ Operza کے کس فیچر یا کس مسئلے کے بارے میں پوچھ رہے ہیں۔ میں اندازہ لگا کر غیر متعلق جواب نہیں دینا چاہتا۔',
       toolCalls: [],
-      usage: { promptTokens: 30, completionTokens: 110, totalTokens: 140 }
+      usage: { promptTokens: 20, completionTokens: 28, totalTokens: 48 }
     };
   }
 
-  // ─────────────────────────────────────────────────────────────
-  // C. ARABIC SCRIPT COMPREHENSION
-  // ─────────────────────────────────────────────────────────────
-  if (/[\u0600-\u06FF]/.test(userPrompt)) {
+  // C. ARABIC SCRIPT CLARIFICATION
+  if (/[؀-ۿ]/.test(userPrompt)) {
     return {
-      text: `مرحبًا بك في مساعد أوبيرزا (Operza) الذكي للأعمال. لمساعدتك في تنمية أعمالك وأتمتة العمليات:\n\n1. **مسارات التحويل (\`/funnels\`):** أنشئ صفحات هبوط عالية التحويل لجذب العملاء المحتملين.\n2. **سير العمل والأتمتة (\`/workflows\`):** أتمت الردود والمتابعات الفورية فور تسجيل كل عميل.\n3. **إدارة علاقات العملاء (\`/contacts\`):** تابع الصفقات والأنشطة عبر لوحات المتابعة المرئية.\n4. **الفواتير والمدفوعات (\`/payments\`):** أرسل روابط دفع موثوقة وفواتير رقمية لعملائك.\n\nأخبرني بنوع نشاطك التجاري لنبدأ فورًا بوضع خطة عمل مخصصة.`,
+      text: 'لم أفهم سؤالك بما يكفي للإجابة بدقة. من فضلك وضّح ميزة Operza أو المشكلة التي تقصدها؛ لن أخمّن إجابة غير مرتبطة.',
       toolCalls: [],
-      usage: { promptTokens: 30, completionTokens: 100, totalTokens: 130 }
+      usage: { promptTokens: 20, completionTokens: 28, totalTokens: 48 }
     };
   }
 
-  // ─────────────────────────────────────────────────────────────
-  // D. SPANISH COMPREHENSION
-  // ─────────────────────────────────────────────────────────────
+  // D. SPANISH CLARIFICATION
   if (/([¿¡áéíóúñ]|hola|cómo|flujo|contacto|contactos|negocio|crecer|ventas)/i.test(userPrompt)) {
     return {
-      text: `Para gestionar tus contactos o hacer crecer tus ventas en el CRM de Operza, accede a las siguientes herramientas clave:\n\n1. **Gestión de Contactos (\`/contacts\`):** Administra y segmenta clientes con etiquetas, listas inteligentes (\`/smart-lists\`) y puntuación automatizada.\n2. **Embudos de Venta (\`/funnels\`):** Diseña landing pages optimizadas con formularios integrados para capturar leads de alta intención.\n3. **Automatizaciones Visuales (\`/workflows\`):** Configura seguimientos inmediatos por correo o WhatsApp con aprobaciones humanas de cuatro ojos.\n4. **Pipeline de Oportunidades (\`/opportunities\`):** Supervisa el avance de cada negociación desde el primer contacto hasta el cierre.`,
+      text: 'No tengo contexto suficiente para responder con precisión. ¿Qué función de Operza o qué problema concreto quieres resolver? Prefiero pedirte una aclaración antes que darte una respuesta que no corresponda.',
       toolCalls: [],
-      usage: { promptTokens: 30, completionTokens: 95, totalTokens: 125 }
+      usage: { promptTokens: 20, completionTokens: 28, totalTokens: 48 }
     };
   }
 
-  // ─────────────────────────────────────────────────────────────
-  // E. FRENCH COMPREHENSION
-  // ─────────────────────────────────────────────────────────────
+  // E. FRENCH CLARIFICATION
   if (/([àâçéèêëîïôûùüÿñæœ]|bonjour|comment|créer|automatisation|flux|contacts|croissance|clients)/i.test(userPrompt)) {
     return {
-      text: `Pour développer votre entreprise et automatiser vos processus avec Operza, vous pouvez créer des automatisations visuelles complètes sous \`/workflows\`.\n\n1. **Workflows automatisés (\`/workflows\`) :** Programmez des relances instantanées et des règles sans code.\n2. **Tunnels de vente (\`/funnels\`) :** Déployez des pages de capture ciblées pour attirer des prospects qualifiés.\n3. **Pipeline CRM (\`/opportunities\`) :** Suivez chaque opportunité commerciale de la qualification à la signature.\n4. **Facturation & Paiements (\`/payments\`) :** Générez des liens de paiement instantanés avec Stripe.`,
+      text: 'Je n’ai pas assez de contexte pertinent pour répondre avec précision. Quelle fonctionnalité d’Operza ou quel problème souhaitez-vous aborder ? Je préfère demander une précision plutôt que supposer.',
       toolCalls: [],
-      usage: { promptTokens: 30, completionTokens: 95, totalTokens: 125 }
+      usage: { promptTokens: 20, completionTokens: 28, totalTokens: 48 }
     };
   }
 
-  // ─────────────────────────────────────────────────────────────
-  // F. GERMAN COMPREHENSION
-  // ─────────────────────────────────────────────────────────────
-  if (/([äöüß]|wie\s+erstelle|workflow\s+in\s+operza|wie\s+kann)/i.test(userPrompt)) {
+  // F. GERMAN CLARIFICATION
+  if (/([äöüß]|wies+erstelle|workflows+ins+operza|wies+kann)/i.test(userPrompt)) {
     return {
-      text: `In Operza können Sie visuelle Automatisierungen und Workflows direkt unter \`/workflows\` erstellen und konfigurieren.\n\n1. Öffnen Sie \`/workflows\` im Navigationsmenü.\n2. Wählen Sie einen Trigger (z. B. Formularübermittlung, Tag hinzugefügt oder Webhook).\n3. Fügen Sie Aktionen wie E-Mail, WhatsApp oder Pipeline-Statuswechsel hinzu.\n4. Ihre Kontakte verwalten Sie unter \`/contacts\`.`,
+      text: 'Ich habe nicht genug passenden Kontext, um das zuverlässig zu beantworten. Welche Operza-Funktion oder welches konkrete Problem meinen Sie? Ich frage lieber nach, als eine unpassende Antwort zu geben.',
       toolCalls: [],
-      usage: { promptTokens: 30, completionTokens: 95, totalTokens: 125 }
+      usage: { promptTokens: 20, completionTokens: 28, totalTokens: 48 }
     };
   }
 
-  // ─────────────────────────────────────────────────────────────
-  // G. HINDI COMPREHENSION
-  // ─────────────────────────────────────────────────────────────
-  if (/([\u0900-\u097F]|kaise|badhayein|grahak)/i.test(userPrompt)) {
+  // G. HINDI CLARIFICATION
+  if (/([ऀ-ॿ]|kaise|badhayein|grahak)/i.test(userPrompt)) {
     return {
-      text: `अपने बिज़नेस को तेज़ी से बढ़ाने के लिए Operza के इन मुख्य टूल्स का उपयोग करें:\n\n1. **सेल्स फ़नल (\`/funnels\`):** नए ग्राहकों को आकर्षित करने के लिए आकर्षक लैंडिंग पेज बनाएं।\n2. **ऑटोमेशन वर्कफ़्लो (\`/workflows\`):** तुरंत फॉलो-अप मैसेज और ईमेल ऑटोमेट करें।\n3. **CRM पाइपलाइन (\`/contacts\`):** हर डील और लीड की प्रगति को आसानी से ट्रैक करें।\n\nआप किस प्रकार का व्यवसाय चलाते हैं? मैं आपके लिए एक कस्टमाइज़्ड ग्रोथ प्लान तैयार कर सकता हूँ।`,
+      text: 'आपका प्रश्न स्पष्ट नहीं है। कृपया बताएं कि आप Operza के किस फीचर या किस समस्या के बारे में पूछ रहे हैं। मैं अनुमान लगाकर असंबंधित उत्तर नहीं देना चाहता।',
       toolCalls: [],
-      usage: { promptTokens: 30, completionTokens: 95, totalTokens: 125 }
+      usage: { promptTokens: 20, completionTokens: 28, totalTokens: 48 }
     };
   }
 
-  // ─────────────────────────────────────────────────────────────
-  // H. CHINESE COMPREHENSION
-  // ─────────────────────────────────────────────────────────────
-  if (/[\u4e00-\u9fa5]/.test(userPrompt)) {
+  // H. CHINESE CLARIFICATION
+  if (/[一-龥]/.test(userPrompt)) {
     return {
-      text: `您好！Operza 是统一的企业业务操作系统，提供以下核心增长模块：\n\n1. **销售漏斗 (\`/funnels\`)：** 快速搭建高转化率着陆页与销售页面。\n2. **可视化工作流自动化 (\`/workflows\`)：** 支持即时短信/邮件自动跟进，消除人工延迟。\n3. **客户关系管理 (\`/contacts\`)：** 全面跟踪商机生命周期与交易看板 (\`/opportunities\`)。\n4. **商务支付 (\`/payments\`)：** 无缝生成付款链接与订阅计费。\n\n请问您希望深入了解哪个模块？`,
+      text: '我目前没有足够相关信息来准确回答。请说明您具体想了解哪项 Operza 功能或要解决什么问题；我会先确认问题，而不是猜测。',
       toolCalls: [],
-      usage: { promptTokens: 30, completionTokens: 90, totalTokens: 120 }
+      usage: { promptTokens: 20, completionTokens: 28, totalTokens: 48 }
     };
   }
 
-  // ─────────────────────────────────────────────────────────────
-  // I. JAPANESE COMPREHENSION
-  // ─────────────────────────────────────────────────────────────
-  if (/[\u3040-\u309F\u30A0-\u30FF]/.test(userPrompt)) {
+  // I. JAPANESE CLARIFICATION
+  if (/[぀-ゟ゠-ヿ]/.test(userPrompt)) {
     return {
-      text: `こんにちは！Operza は CRM、自動化ワークフロー、ファネル構築を統合した総合ビジネスOSです。\n\n1. **販売ファネル (\`/funnels\`):** 高い成約率を誇るランディングページを作成。\n2. **自動化ワークフロー (\`/workflows\`):** リード獲得後5分以内の即時自動フォローアップ。\n3. **CRMと商談管理 (\`/opportunities\`):** 案件パイプラインの進捗を可視化。\n4. **決済と請求 (\`/payments\`):** オンライン決済リンクの即時発行。\n\nどのような業務課題をお持ちでしょうか？最適な運用設計をご提案します。`,
+      text: '質問の意図を正確に理解できていません。Operza のどの機能、またはどの問題について知りたいか、もう少し具体的に教えてください。推測で無関係な回答はしません。',
       toolCalls: [],
-      usage: { promptTokens: 30, completionTokens: 95, totalTokens: 125 }
+      usage: { promptTokens: 20, completionTokens: 28, totalTokens: 48 }
     };
   }
 
-  // ─────────────────────────────────────────────────────────────
   // J. ENGLISH & UNIVERSAL DOMAIN INTELLIGENCE
   // ─────────────────────────────────────────────────────────────
 

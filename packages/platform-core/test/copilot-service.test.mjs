@@ -255,3 +255,20 @@ test('Copilot uses an explicitly supplied amount in a payment-link proposal', ()
   assert.equal(result.toolCalls.length, 1);
   assert.equal(result.toolCalls[0].arguments.amount, 3500);
 });
+
+
+test('offline cognitive engine asks for clarification for unrelated Urdu-script questions', () => {
+  const result = synthesizeCognitiveResponse([
+    { role: 'user', content: 'آج موسم کیسا ہے؟' }
+  ]);
+  assert.match(result.text, /سوال واضح نہیں ہے/);
+  assert.doesNotMatch(result.text, /\/workflows|\/contacts|\/funnels/);
+});
+
+test('offline cognitive engine does not return generic business tips for unrelated Spanish questions', () => {
+  const result = synthesizeCognitiveResponse([
+    { role: 'user', content: '¿Qué hora es?' }
+  ]);
+  assert.match(result.text, /No tengo contexto suficiente/);
+  assert.doesNotMatch(result.text, /\/workflows|\/contacts|\/funnels/);
+});
