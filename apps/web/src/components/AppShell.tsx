@@ -33,9 +33,13 @@ interface PillarGroup {
 function Sidebar({
   onNavigate,
   onOpenAppsLauncher,
+  collapsed,
+  onToggleCollapsed,
 }: {
   onNavigate: () => void;
   onOpenAppsLauncher: () => void;
+  collapsed: boolean;
+  onToggleCollapsed: () => void;
 }) {
   const { state } = useStore();
   const convsQuery = useConversations();
@@ -221,7 +225,7 @@ function Sidebar({
   const locInitials = (activeLocName.split(' ').map((n) => n[0]).join('').slice(0, 2) || 'OP').toUpperCase();
 
   return (
-    <aside className="sidebar">
+    <aside className={`sidebar${collapsed ? ' is-collapsed' : ''}`}>
       {/* Brand Header */}
       <div className="sidebar__brand">
         <div className="brand__mark">OP</div>
@@ -234,6 +238,9 @@ function Sidebar({
           </div>
           <div className="brand__sub">Business Operating System</div>
         </div>
+        <button className="icon-btn sidebar__collapse" style={{ marginLeft: 'auto' }} onClick={onToggleCollapsed} aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'} title={collapsed ? 'Expand navigation' : 'Collapse navigation'}>
+          <Icon name={collapsed ? 'chevron-right' : 'chevron-left'} size={16} />
+        </button>
         <button className="icon-btn sidebar__toggle" style={{ marginLeft: 'auto' }} onClick={onNavigate} aria-label="Close navigation">
           <Icon name="x" size={17} />
         </button>
@@ -329,7 +336,8 @@ function Sidebar({
           <input
             type="text"
             className="sidebar__search-input"
-            placeholder="Jump to page... (⌘K)"
+            placeholder="Find a page…"
+            aria-label="Find a workspace page"
             value={menuFilter}
             onChange={(e) => setMenuFilter(e.target.value)}
           />
@@ -352,11 +360,14 @@ function Sidebar({
         {/* Core Operations (Always 1-Click Visible at the Top) */}
         {!menuFilter && (
           <div style={{ marginBottom: 6 }}>
-            <div className="nav__group-label" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 8px 4px' }}>
+            <div className="nav__primary-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 8px 4px' }}>
               <span>Primary Tools</span>
               <button
                 type="button"
+                className="nav__directory-button"
                 onClick={onOpenAppsLauncher}
+                title="Open Applications Directory"
+                aria-label="Open applications"
                 style={{
                   background: 'none',
                   border: 'none',
@@ -369,9 +380,8 @@ function Sidebar({
                   alignItems: 'center',
                   gap: 4,
                 }}
-                title="Open Applications Directory"
               >
-                <Icon name="grid" size={11} /> Directory
+                <Icon name="grid" size={11} /> <span>Directory</span>
               </button>
             </div>
             {primaryItems.map((item) => (
@@ -381,6 +391,8 @@ function Sidebar({
                 end={item.end}
                 className={({ isActive }) => `nav__item${isActive ? ' is-active' : ''}`}
                 onClick={onNavigate}
+                title={item.label}
+                aria-label={item.label}
               >
                 <span className="nav__icon">
                   <Icon name={item.icon} size={15} />
@@ -405,6 +417,8 @@ function Sidebar({
                 end={item.end}
                 className={({ isActive }) => `nav__item${isActive ? ' is-active' : ''}`}
                 onClick={onNavigate}
+                title={item.label}
+                aria-label={item.label}
               >
                 <span className="nav__icon">
                   <Icon name={item.icon} size={15} />
@@ -456,6 +470,8 @@ function Sidebar({
                     className={`nav__suite-btn ${isExpanded ? 'is-expanded' : ''}`}
                     onClick={() => togglePillar(pillar.id)}
                     aria-expanded={isExpanded}
+                    aria-label={pillar.label}
+                    title={pillar.label}
                   >
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
                       <Icon name={pillar.icon} size={13} style={{ opacity: isExpanded ? 1 : 0.65, color: isExpanded ? 'var(--accent)' : 'inherit' }} />
@@ -487,6 +503,8 @@ function Sidebar({
                           end={item.end}
                           className={({ isActive }) => `nav__item${isActive ? ' is-active' : ''}`}
                           onClick={onNavigate}
+                          title={item.label}
+                          aria-label={item.label}
                         >
                           <span className="nav__icon">
                             <Icon name={item.icon} size={15} />
@@ -509,13 +527,13 @@ function Sidebar({
         <div style={{ fontSize: 9.5, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-3)', padding: '2px 8px' }}>
           WORKSPACE
         </div>
-        <NavLink to="/settings" className={({ isActive }) => `nav__item${isActive ? ' is-active' : ''}`} onClick={onNavigate}>
+        <NavLink to="/settings" className={({ isActive }) => `nav__item${isActive ? ' is-active' : ''}`} onClick={onNavigate} title="Settings" aria-label="Settings">
           <span className="nav__icon">
             <Icon name="settings" size={15} />
           </span>
           <span className="nav__label">Settings</span>
         </NavLink>
-        <NavLink to="/audit-log" className={({ isActive }) => `nav__item${isActive ? ' is-active' : ''}`} onClick={onNavigate}>
+        <NavLink to="/audit-log" className={({ isActive }) => `nav__item${isActive ? ' is-active' : ''}`} onClick={onNavigate} title="Audit and Security" aria-label="Audit and Security">
           <span className="nav__icon">
             <Icon name="lock" size={15} />
           </span>
@@ -599,8 +617,8 @@ export function SearchBox() {
       <Icon name="search" size={16} />
       <input
         ref={inputRef}
-        placeholder="Search Operza..."
-        aria-label="Search workspace"
+        placeholder="Search contacts and opportunities…"
+        aria-label="Search contacts and opportunities"
         value={query}
         onChange={(e) => {
           setQuery(e.target.value);
@@ -1128,7 +1146,8 @@ function TopBar({ onOpenNav, onOpenAppsLauncher }: { onOpenNav: () => void; onOp
   };
 
   const titles: Record<string, string> = {
-    '/': 'Dashboard',
+    '/': 'Overview',
+    '/dashboard': 'Overview',
     '/apps': 'All Apps Directory',
     '/directory': 'All Apps Directory',
     '/notifications': 'Notification Center',
@@ -1189,70 +1208,20 @@ function TopBar({ onOpenNav, onOpenAppsLauncher }: { onOpenNav: () => void; onOp
         <Icon name="menu" size={18} />
       </button>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-        <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-2)', minWidth: 90 }}>{title}</span>
+        <span className="topbar__title" aria-current="page">{location.pathname.startsWith('/contacts/') ? 'Contact record' : title}</span>
         <button
           type="button"
-          className="btn btn--ghost btn--sm"
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 6,
-            fontSize: 11.5,
-            fontWeight: 650,
-            color: 'var(--accent, #6366f1)',
-            padding: '4px 9px',
-            borderRadius: 6,
-            background: 'var(--accent-soft, rgba(99, 102, 241, 0.08))',
-            border: '1px solid rgba(99, 102, 241, 0.22)',
-            cursor: 'pointer',
-          }}
+          className="icon-btn topbar__launcher"
           onClick={onOpenAppsLauncher}
-          title="Open Applications Launcher"
+          aria-label="Open applications"
+          title="Open applications"
         >
-          <Icon name="grid" size={13} />
-          <span>Applications ▾</span>
+          <Icon name="grid" size={16} />
         </button>
       </div>
       <SearchBox />
       <span className="topbar__spacer" />
       <div className="topbar__actions" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-        <NavLink
-          to="/apps"
-          className="btn btn--sm btn--ghost"
-          style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--text-2)', padding: '5px 10px' }}
-          title="Browse All 50+ Operza Applications Directory"
-        >
-          <Icon name="grid" size={14} />
-          <span>Directory</span>
-        </NavLink>
-        <NavLink
-          to="/home"
-          className="btn btn--sm btn--ghost"
-          style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--text-2)', padding: '5px 10px' }}
-          title="Visit Public Landing Page"
-        >
-          <Icon name="globe" size={14} />
-          <span>Landing Page</span>
-        </NavLink>
-        <NavLink
-          to="/pricing"
-          className="btn btn--sm btn--ghost"
-          style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--text-2)', padding: '5px 10px' }}
-          title="View Public Pricing & Plans"
-        >
-          <Icon name="tag" size={14} />
-          <span>Pricing</span>
-        </NavLink>
-        <NavLink
-          to="/academy"
-          className="btn btn--sm btn--ghost"
-          style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--text-2)', padding: '5px 10px' }}
-          title="AWS-Style Operza Cloud Academy & Certification"
-        >
-          <Icon name="graduation-cap" size={14} />
-          <span>Academy</span>
-        </NavLink>
-
         <Tooltip label={theme === 'light' ? 'Switch to Dark Mode' : 'Switch to Light Mode'}>
           <button
             className="icon-btn"
@@ -1315,6 +1284,7 @@ class RouteErrorBoundary extends Component<
 
 export function AppShell({ children }: { children?: ReactNode }) {
   const [navOpen, setNavOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem('operza-sidebar-collapsed') === 'true');
   const [appsLauncherOpen, setAppsLauncherOpen] = useState(false);
   const [isOnline, setIsOnline] = useState(typeof navigator === 'undefined' ? true : navigator.onLine);
   const location = useLocation();
@@ -1326,6 +1296,10 @@ export function AppShell({ children }: { children?: ReactNode }) {
   useEffect(() => subscribeOnlineStatus(setIsOnline), []);
 
   useEffect(() => {
+    localStorage.setItem('operza-sidebar-collapsed', String(sidebarCollapsed));
+  }, [sidebarCollapsed]);
+
+  useEffect(() => {
     if (!navOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setNavOpen(false);
@@ -1335,10 +1309,15 @@ export function AppShell({ children }: { children?: ReactNode }) {
   }, [navOpen]);
 
   return (
-    <div className={["shell", navOpen && "is-nav-open"].filter(Boolean).join(" ")}>
+    <div className={["shell", navOpen && "is-nav-open", sidebarCollapsed && "is-sidebar-collapsed"].filter(Boolean).join(" ")}>
       <a href="#main-content" className="skip-link">Skip to main content</a>
       <SEO title="Agency Workspace" description="Operza Agency Workspace" robots="noindex, nofollow" />
-      <Sidebar onNavigate={() => setNavOpen(false)} onOpenAppsLauncher={() => setAppsLauncherOpen(true)} />
+      <Sidebar
+        onNavigate={() => setNavOpen(false)}
+        onOpenAppsLauncher={() => setAppsLauncherOpen(true)}
+        collapsed={sidebarCollapsed}
+        onToggleCollapsed={() => setSidebarCollapsed((value) => !value)}
+      />
       <div className="scrim" onClick={() => setNavOpen(false)} />
       <div className="main">
         {!isOnline && (

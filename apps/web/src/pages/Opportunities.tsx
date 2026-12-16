@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Icon } from '../components/Icon';
 import { Modal } from '../components/Modal';
 import { Avatar, Badge, EmptyState, ErrorState, LoadingState } from '../components/ui';
@@ -12,6 +12,8 @@ import {
 } from '../hooks/useWorkspaceData';
 import { currency, num } from '../lib/format';
 import { api } from '../lib/api';
+import { ContactPreviewModal } from '../components/ContactPreviewModal';
+import type { Contact } from '../lib/types';
 
 const DEFAULT_STAGES = [
   { id: 'new_lead', name: 'New Lead', color: '#64748b' },
@@ -52,6 +54,7 @@ export default function Opportunities() {
   const [dragId, setDragId] = useState<string | null>(null);
   const [overStage, setOverStage] = useState<string | null>(null);
   const [adding, setAdding] = useState<string | null>(null);
+  const [previewContact, setPreviewContact] = useState<Contact | null>(null);
 
   const pipeline = pipelines.find((p: any) => p.id === pipelineId) ?? pipelines[0];
   const allOpportunities = oppsQuery.data?.data ?? [];
@@ -238,9 +241,9 @@ export default function Opportunities() {
                         >
                           <div className="deal__name">{d.name}</div>
                           {contact && (
-                            <Link to={`/contacts/${contact.id}`} className="deal__contact" style={{ display: 'block' }}>
+                            <button type="button" className="deal__contact contact-preview-trigger" onClick={() => setPreviewContact(contact)} aria-label={`Preview ${contact.firstName} ${contact.lastName}`}>
                               {contact.firstName} {contact.lastName} · {contact.company}
-                            </Link>
+                            </button>
                           )}
                           <div className="deal__foot">
                             <span className="deal__value">{currency(d.value)}</span>
@@ -283,6 +286,8 @@ export default function Opportunities() {
           }}
         />
       )}
+
+      <ContactPreviewModal contact={previewContact} onClose={() => setPreviewContact(null)} />
     </main>
   );
 }

@@ -6,22 +6,22 @@
 
 :root {
   /* ─── Rune Light Appearance (Clean Architectural Contrast) ─── */
-  --bg: #f8f9fa;
-  --bg-base: #f8f9fa;
-  --bg-deep: #f0f2f5;
+  --bg: #f6f7f5;
+  --bg-base: #f6f7f5;
+  --bg-deep: #eef1ee;
 
   /* Layer Hierarchy (Lightness steps away from bg_base) */
   --layer-01: #ffffff;
-  --layer-02: #f2f4f7;
-  --layer-03: #eaedf2;
-  --layer-04: #dfe3ea;
+  --layer-02: #f0f2ef;
+  --layer-03: #e7ebe7;
+  --layer-04: #d9dfdc;
 
   /* Surfaces */
   --surface: var(--layer-01);
   --surface-2: var(--layer-02);
   --surface-3: var(--layer-03);
   --surface-4: var(--layer-04);
-  --sidebar: #fafbfc;
+  --sidebar: #fbfcfa;
 
   /* Subtle Clean Materials */
   --glass-bg: rgba(255, 255, 255, 0.94);
@@ -29,29 +29,29 @@
   --glass-blur: blur(8px);
 
   /* Typography & Ink (Contrast Floors: 4.5:1 Muted, 3:1 Faint) */
-  --text: #161616;
-  --text-base: #161616;
-  --text-2: #5c5c5c;
-  --text-muted: #5c5c5c;
-  --text-3: #808080;
-  --text-faint: #808080;
+  --text: #1d2929;
+  --text-base: #1d2929;
+  --text-2: #526160;
+  --text-muted: #526160;
+  --text-3: #687775;
+  --text-faint: #687775;
   --text-inverse: #ffffff;
-  --text-accent: #2563eb;
+  --text-accent: #205f61;
 
   /* Low-Alpha Foreground Borders */
-  --line: rgba(0, 0, 0, 0.09);
-  --border-muted: rgba(0, 0, 0, 0.06);
-  --border-base: rgba(0, 0, 0, 0.11);
-  --border-strong: rgba(0, 0, 0, 0.20);
+  --line: rgba(29, 54, 51, 0.12);
+  --border-muted: rgba(29, 54, 51, 0.07);
+  --border-base: rgba(29, 54, 51, 0.12);
+  --border-strong: rgba(29, 54, 51, 0.22);
   --line-strong: var(--border-strong);
   --line-subtle: var(--border-muted);
-  --border-focus: #2563eb;
+  --border-focus: #205f61;
 
   /* Accent & Brand Colors */
-  --accent: #2563eb;
-  --accent-hover: #1d4ed8;
-  --accent-soft: rgba(37, 99, 235, 0.08);
-  --accent-ink: #1e40af;
+  --accent: #205f61;
+  --accent-hover: #17494a;
+  --accent-soft: rgba(32, 95, 97, 0.10);
+  --accent-ink: #194f50;
   --accent-glow: none;
 
   /* Semantic Status Roles */
@@ -75,8 +75,8 @@
   --r-sm: 6px;
   --r-md: 8px;
   --r-lg: 12px;
-  --r-xl: 16px;
-  --r-2xl: 20px;
+  --r-xl: 14px;
+  --r-2xl: 18px;
   --r-pill: 9999px;
 
   /* Rune Dual-Layer Elevation & Specular Sheen */
@@ -106,6 +106,7 @@
   --duration-spring: 280ms;
 
   --sidebar-w: 248px;
+  --sidebar-compact-w: 72px;
   --topbar-h: 56px;
   --focus-ring: 0 0 0 1px var(--surface), 0 0 0 3px var(--border-focus);
 }
@@ -127,7 +128,7 @@
   --surface-2: var(--layer-02);
   --surface-3: var(--layer-03);
   --surface-4: var(--layer-04);
-  --sidebar: #0b0e16;
+  --sidebar: #101817;
 
   /* Subtle Clean Materials */
   --glass-bg: rgba(17, 20, 30, 0.94);
@@ -142,7 +143,7 @@
   --text-3: #64748b;
   --text-faint: #64748b;
   --text-inverse: #090a0f;
-  --text-accent: #38bdf8;
+  --text-accent: #8cc5bd;
 
   /* Rune Low-Alpha Foreground Borders */
   --line: rgba(255, 255, 255, 0.08);
@@ -151,13 +152,13 @@
   --border-strong: rgba(255, 255, 255, 0.20);
   --line-strong: var(--border-strong);
   --line-subtle: var(--border-muted);
-  --border-focus: #3b82f6;
+  --border-focus: #83c2b9;
 
-  /* Brand — Luminous Indigo / Cobalt Glow */
-  --accent: #3b82f6;
-  --accent-hover: #2563eb;
-  --accent-soft: rgba(59, 130, 246, 0.12);
-  --accent-ink: #93c5fd;
+  /* Brand — Muted Teal */
+  --accent: #83c2b9;
+  --accent-hover: #a2d4cd;
+  --accent-soft: rgba(131, 194, 185, 0.14);
+  --accent-ink: #9ed1c9;
   --accent-glow: none;
 
   /* Semantic Status Roles */

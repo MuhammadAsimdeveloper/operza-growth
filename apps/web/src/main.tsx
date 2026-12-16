@@ -9,6 +9,7 @@ import { queryClient } from './lib/query';
 import { registerOperzaServiceWorker } from './lib/pwa';
 import './styles/tokens.css';
 import './styles/app.css';
+import './styles/workspace.css';
 
 void registerOperzaServiceWorker();
 

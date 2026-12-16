@@ -99,7 +99,7 @@ export default function Login() {
   };
 
   return (
-    <div style={styles.wrapper}>
+    <div className="auth-page" style={styles.wrapper}>
       <SEO
         title="Sign In to Agency Workspace — Operza"
         description="Securely sign in to your Operza multi-tenant agency CRM workspace and client portal."
@@ -357,7 +357,7 @@ const styles: Record<string, React.CSSProperties> = {
     display: 'grid',
     placeItems: 'center',
     color: '#fff',
-    background: 'linear-gradient(135deg, #4f46e5, #7c3aed)',
+    background: 'var(--accent)',
     fontWeight: 700,
     fontSize: 15,
     letterSpacing: '-0.03em',

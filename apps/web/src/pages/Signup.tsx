@@ -113,7 +113,7 @@ export default function Signup() {
   };
 
   return (
-    <div style={styles.wrapper}>
+    <div className="auth-page" style={styles.wrapper}>
       <SEO
         title="Create Agency Workspace — Operza"
         description="Create your Operza agency account. Full access to CRM pipelines, 2D visual workflows, funnels, omnichannel conversations, and white-label client portal."
@@ -406,7 +406,7 @@ const styles: Record<string, React.CSSProperties> = {
     display: 'grid',
     placeItems: 'center',
     color: '#fff',
-    background: 'linear-gradient(135deg, #4f46e5, #7c3aed)',
+    background: 'var(--accent)',
     fontWeight: 700,
     fontSize: 15,
     letterSpacing: '-0.03em',

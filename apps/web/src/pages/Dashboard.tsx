@@ -93,28 +93,29 @@ export default function Dashboard() {
   ];
 
   const kpis = [
-    { label: 'Contacts', value: formatCount(metrics.contacts), note: 'Customer records', icon: 'users', trend: 'Total' },
-    { label: 'Open deals', value: formatCount(metrics.openDeals), note: 'Active pipeline', icon: 'kanban', trend: 'Active' },
-    { label: 'Unread inbox', value: formatCount(metrics.unreadInbox), note: 'Needs response', icon: 'message', trend: metrics.unreadInbox > 0 ? 'Review' : 'Clear' },
-    { label: 'Automations', value: formatCount(metrics.aiRuns24h), note: 'Runs in 24h', icon: 'zap', trend: '24h' },
-    { label: 'Approval queue', value: formatCount(metrics.pendingApprovals), note: 'Awaiting review', icon: 'clock', trend: metrics.pendingApprovals && metrics.pendingApprovals > 0 ? 'Action' : 'Zero' }
+    { label: 'Contacts', value: formatCount(metrics.contacts), note: 'Customer records', icon: 'users' },
+    { label: 'Open deals', value: formatCount(metrics.openDeals), note: 'Active pipeline', icon: 'kanban' },
+    { label: 'Unread inbox', value: formatCount(metrics.unreadInbox), note: 'Needs response', icon: 'message' },
+    { label: 'AI workflow runs', value: formatCount(metrics.aiRuns24h), note: 'Last 24 hours', icon: 'zap' },
+    { label: 'Approval queue', value: formatCount(metrics.pendingApprovals), note: 'Awaiting review', icon: 'clock' }
   ];
 
   const stageStats = useMemo(() => {
-    const opps = opportunities;
-    const stages = [
-      { name: 'Lead Capture', color: '#3b82f6' },
-      { name: 'Qualified', color: '#2563eb' },
-      { name: 'Proposal Sent', color: '#4f46e5' },
-      { name: 'Negotiation', color: '#d97706' },
-      { name: 'Closed Won', color: '#059669' }
-    ];
-    const total = opps.length || 1;
-    return stages.map((s) => {
-      const count = opps.filter((o: any) => (o.stage || '').toLowerCase().includes(s.name.toLowerCase().split(' ')[0])).length;
-      const pct = Math.max(8, Math.round((count / total) * 100));
-      return { ...s, count, pct };
+    const counts = new Map<string, number>();
+    opportunities.forEach((opportunity: any) => {
+      const stage = typeof opportunity.stage === 'string' && opportunity.stage.trim()
+        ? opportunity.stage.trim()
+        : 'Unassigned';
+      counts.set(stage, (counts.get(stage) || 0) + 1);
     });
+    const total = opportunities.length;
+    const colors = ['#367a73', '#547f91', '#8b7652', '#756987', '#a26c56', '#5d7580'];
+    return Array.from(counts, ([name, count], index) => ({
+      name,
+      count,
+      pct: total === 0 ? 0 : Math.round((count / total) * 100),
+      color: colors[index % colors.length]
+    }));
   }, [opportunities]);
 
   const openOperzaCopilot = () => {
@@ -128,19 +129,14 @@ export default function Dashboard() {
         <div className="atlas-dashboard__heading">
           <div className="atlas-dashboard__breadcrumb">Workspace <span>/</span> Control plane</div>
           <h1>Overview</h1>
+          <p className="atlas-page-description">Your sales, customer conversations and workflow activity in one view.</p>
         </div>
         <div className="atlas-dashboard__toolbar">
           <Link className="atlas-quick-action-button" to="/workflows">
-            <Icon name="plus" size={14} /> Quick action
+            <Icon name="workflow" size={14} /> Open workflows
           </Link>
         </div>
       </header>
-
-      <section className="atlas-hero" aria-labelledby="operza-hero-title">
-        <div className="atlas-eyebrow">OVERVIEW</div>
-        <h2 id="operza-hero-title">Operations Command</h2>
-        <p>Live telemetry across pipeline deals, customer communications, scheduled appointments, and automation workflows.</p>
-      </section>
 
       <section className="atlas-kpis" aria-label="Workspace metrics">
         {kpis.map((item) => (
@@ -149,16 +145,10 @@ export default function Dashboard() {
               <span className="operza-kpi__icon">
                 <Icon name={item.icon} size={15} />
               </span>
-              <span className="operza-kpi__trend">
-                <Icon name="arrow-up-right" size={12} /> {item.trend}
-              </span>
             </div>
             <div className="atlas-kpi__label">{item.label}</div>
             <div className="atlas-kpi__value tabular">{item.value}</div>
             <div className="atlas-kpi__note">{item.note}</div>
-            <svg className="operza-kpi__sparkline" viewBox="0 0 100 20" fill="none" preserveAspectRatio="none">
-              <path d="M0 16 Q25 12 50 6 T100 2" stroke="currentColor" strokeWidth="2" strokeLinecap="round" style={{ color: 'var(--accent)', opacity: 0.8 }} />
-            </svg>
           </article>
         ))}
       </section>
@@ -167,30 +157,26 @@ export default function Dashboard() {
       <section className="card-premium" style={{ marginTop: 22, padding: '20px 24px' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
           <div>
-            <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>Pipeline Deal Velocity</div>
-            <div style={{ fontSize: 12, color: 'var(--text-2)' }}>Conversion throughput across active CRM opportunity stages</div>
-          </div>
-          <div style={{ display: 'inline-flex', gap: 6 }}>
-            <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--accent)', background: 'var(--accent-soft)', padding: '3px 8px', borderRadius: 'var(--r-pill)' }}>
-              Live Stream
-            </span>
+            <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>Opportunity stages</div>
+            <div style={{ fontSize: 12, color: 'var(--text-2)' }}>Current distribution across opportunity records</div>
           </div>
         </div>
 
-        <div className="pipeline-bars">
-          {stageStats.map((st) => (
-            <div key={st.name} className="pipeline-bar-row">
-              <span className="pipeline-bar-label">{st.name}</span>
-              <div className="pipeline-bar-track">
-                <div
-                  className="pipeline-bar-fill"
-                  style={{ width: `${st.pct}%`, backgroundColor: st.color }}
-                />
+        {stageStats.length ? (
+          <div className="pipeline-bars">
+            {stageStats.map((st) => (
+              <div key={st.name} className="pipeline-bar-row">
+                <span className="pipeline-bar-label">{st.name}</span>
+                <div className="pipeline-bar-track" aria-label={`${st.count} opportunities, ${st.pct}% of records`}>
+                  <div className="pipeline-bar-fill" style={{ width: `${st.pct}%`, backgroundColor: st.color }} />
+                </div>
+                <span className="pipeline-bar-val tabular">{st.count} {st.count === 1 ? 'deal' : 'deals'}</span>
               </div>
-              <span className="pipeline-bar-val tabular">{st.count} {st.count === 1 ? 'deal' : 'deals'}</span>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        ) : (
+          <p className="atlas-empty-note">No opportunities to summarize yet.</p>
+        )}
       </section>
 
       <div className="atlas-dashboard__columns">

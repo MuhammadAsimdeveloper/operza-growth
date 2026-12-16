@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { Icon } from '../components/Icon';
 import { Modal } from '../components/Modal';
+import { ContactPreviewModal } from '../components/ContactPreviewModal';
 import { Avatar, Badge, EmptyState, StatusBadge, Switch } from '../components/ui';
 import { useStore, uid } from '../lib/store';
 import { monthMatrix, sameDay, timeOf, toDateTimeInput } from '../lib/format';
 import { api } from '../lib/api';
-import type { AvailabilityWindow, CalendarDef, WorkspaceState } from '../lib/types';
+import type { AvailabilityWindow, CalendarDef, Contact, WorkspaceState } from '../lib/types';
 
 const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -53,6 +53,7 @@ export default function Calendars() {
   const [creating, setCreating] = useState<string | null>(null); // ISO date when creating
   const [managing, setManaging] = useState<string | null>(null); // calendar id being edited
   const [syncing, setSyncing] = useState<string | null>(null); // calendar id being synced
+  const [previewContact, setPreviewContact] = useState<Contact | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -296,14 +297,10 @@ export default function Calendars() {
                           {a.assignee ? ` · ${a.assignee}` : ''}
                         </div>
                         {contact && (
-                          <Link
-                            to={`/contacts/${contact.id}`}
-                            className="row"
-                            style={{ gap: 5, marginTop: 4, fontSize: 11.5, color: 'var(--text-3)' }}
-                          >
+                          <button type="button" className="row contact-preview-trigger" style={{ gap: 5, marginTop: 4, fontSize: 11.5, color: 'var(--text-3)' }} onClick={() => setPreviewContact(contact)} aria-label={`Preview ${contact.firstName} ${contact.lastName}`}>
                             <Avatar name={`${contact.firstName} ${contact.lastName}`} size="xs" />
                             {contact.firstName} {contact.lastName}
-                          </Link>
+                          </button>
                         )}
                       </div>
                       <StatusBadge status={a.status} />
@@ -324,6 +321,7 @@ export default function Calendars() {
           dispatch={dispatch}
         />
       )}
+      <ContactPreviewModal contact={previewContact} onClose={() => setPreviewContact(null)} />
       {syncing && calendarOf(syncing) && (
         <CalendarSyncModal
           calendar={calendarOf(syncing)!}
