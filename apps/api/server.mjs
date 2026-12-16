@@ -1491,7 +1491,7 @@ async function getActor(req) {
           const allowedLocIds = new Set(locAccessRes.rows.map(r => r.location_id));
 
           const locRes = await locClient.query(
-            "SELECT id, agency_id, name, status FROM locations WHERE agency_id = $1 AND status = 'active'",
+            "SELECT id, agency_id, name, status FROM locations WHERE agency_id = $1 AND status = 'active' ORDER BY created_at ASC, id ASC",
             [row.agency_id]
           );
           locations = locRes.rows
@@ -1970,11 +1970,19 @@ async function executeWorkflowInstance({
     },
     createTask: async (taskData) => {
       const taskId = randomUUID();
+      const linkedContact = taskData.contactId
+        ? (state.records.contacts || []).find(contact => contact.id === taskData.contactId && contact.agencyId === agencyId)
+        : null;
+      const taskOwnerUserId = linkedContact?.ownerUserId || linkedContact?.createdBy ||
+        state.memberships?.find(m => m.agencyId === agencyId && m.status === 'active' && m.role === 'owner')?.userId || null;
       const newTask = {
         id: taskId,
         agencyId,
         locationId,
         ...taskData,
+        ownerUserId: taskOwnerUserId,
+        assignedTo: taskOwnerUserId,
+        createdBy: taskOwnerUserId,
         status: 'pending',
         createdAt: new Date().toISOString()
       };
@@ -3199,6 +3207,7 @@ const server = createServer(async (req, res) => {
       const targetAgencyId = body.agencyId || state.agencies[0]?.id;
       const targetLoc = (state.locations || []).find(l => l.agencyId === targetAgencyId) || (state.records.locations || []).find(l => l.agencyId === targetAgencyId);
       const targetLocationId = body.locationId || targetLoc?.id || targetAgencyId;
+      const targetOwnerUserId = state.memberships?.find(m => m.agencyId === targetAgencyId && m.status === 'active' && m.role === 'owner')?.userId || null;
 
       state.records.contacts = state.records.contacts || [];
       let contact = state.records.contacts.find(c => {
@@ -3223,6 +3232,8 @@ const server = createServer(async (req, res) => {
           company: 'Inbound Web Lead',
           tags: ['inbound', 'webchat', 'lead'],
           status: 'lead',
+          ownerUserId: targetOwnerUserId,
+          createdBy: targetOwnerUserId,
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString()
         };
@@ -4139,6 +4150,9 @@ const server = createServer(async (req, res) => {
             priority: 'high',
             status: 'pending',
             contactId: contact.id,
+            ownerUserId: contact.ownerUserId || contact.createdBy || null,
+            assignedTo: contact.ownerUserId || contact.createdBy || null,
+            createdBy: contact.ownerUserId || contact.createdBy || null,
             dueDate: new Date(Date.now() + 3600000).toISOString(),
             createdAt: new Date().toISOString()
           });
@@ -5245,6 +5259,8 @@ const server = createServer(async (req, res) => {
             phone: params.phone || '',
             company: params.company || '',
             tags: Array.isArray(params.tags) ? params.tags : ['copilot-created'],
+            ownerUserId: actor.user.id,
+            createdBy: actor.user.id,
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString()
           };
@@ -5262,6 +5278,9 @@ const server = createServer(async (req, res) => {
             title: params.title || 'Copilot Task',
             description: params.description || '',
             status: 'pending',
+            ownerUserId: actor.user.id,
+            assignedTo: actor.user.id,
+            createdBy: actor.user.id,
             dueDate: params.dueDate || new Date(Date.now() + 86400000).toISOString(),
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString()
@@ -7795,6 +7814,7 @@ const server = createServer(async (req, res) => {
         actor,
         agency,
         activeLocation,
+        pgPool,
         getDefaultBranding: () => ({
           platformName: agency.name || 'Operza Agency',
           subdomain: agency.slug || 'app',

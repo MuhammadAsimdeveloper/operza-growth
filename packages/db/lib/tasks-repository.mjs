@@ -21,6 +21,9 @@ function mapTaskRow(row) {
     contactId: row.contact_id || null,
     opportunityId: row.opportunity_id || null,
     assignedTo: row.assigned_to || null,
+    ownerUserId: row.owner_user_id || null,
+    createdBy: row.created_by || null,
+    teamId: row.team_id || null,
     priority: row.priority,
     status: row.status,
     dueDate: row.due_date || null,
@@ -106,8 +109,8 @@ export function createTasksRepository() {
       const res = await tx.query(
         `INSERT INTO tasks (
           id, agency_id, location_id, title, notes, contact_id, opportunity_id,
-          assigned_to, priority, status, due_date
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+          assigned_to, owner_user_id, created_by, team_id, priority, status, due_date
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
         RETURNING *`,
         [
           input.id || randomUUID(),
@@ -118,6 +121,9 @@ export function createTasksRepository() {
           input.contactId || null,
           input.opportunityId || null,
           input.assignedTo || null,
+          input.ownerUserId || tx.actorId || null,
+          input.createdBy || tx.actorId || null,
+          input.teamId || null,
           priority,
           status,
           input.dueDate || null
@@ -134,6 +140,8 @@ export function createTasksRepository() {
       const nextTitle = patch.title ? String(patch.title).trim() : existing.title;
       const nextNotes = patch.notes !== undefined ? String(patch.notes) : existing.notes;
       const nextAssigned = patch.assignedTo !== undefined ? patch.assignedTo : existing.assignedTo;
+      const nextOwnerUserId = patch.ownerUserId !== undefined ? patch.ownerUserId : existing.ownerUserId;
+      const nextTeamId = patch.teamId !== undefined ? patch.teamId : existing.teamId;
       const nextPriority = patch.priority && VALID_PRIORITIES.has(patch.priority) ? patch.priority : existing.priority;
       const nextStatus = patch.status && VALID_STATUSES.has(patch.status) ? patch.status : existing.status;
       const nextDueDate = patch.dueDate !== undefined ? patch.dueDate : existing.dueDate;
@@ -143,8 +151,8 @@ export function createTasksRepository() {
 
       const res = await tx.query(
         `UPDATE tasks
-         SET title = $4, notes = $5, assigned_to = $6, priority = $7,
-             status = $8, due_date = $9, completed_at = $10, updated_at = now()
+         SET title = $4, notes = $5, assigned_to = $6, owner_user_id = $7, team_id = $8,
+             priority = $9, status = $10, due_date = $11, completed_at = $12, updated_at = now()
          WHERE agency_id = $1 AND location_id = $2 AND id = $3
          RETURNING *`,
         [
@@ -154,6 +162,8 @@ export function createTasksRepository() {
           nextTitle,
           nextNotes,
           nextAssigned,
+          nextOwnerUserId,
+          nextTeamId,
           nextPriority,
           nextStatus,
           nextDueDate,

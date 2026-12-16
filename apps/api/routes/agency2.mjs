@@ -8,6 +8,10 @@ import { randomUUID } from 'node:crypto';
 import { runInTenantTx } from '../../../packages/db/lib/tenant-tx.mjs';
 import { createAgencyGovernanceRepository } from '../../../packages/db/lib/agency-governance-repository.mjs';
 import {
+  createAgencyAccessPoliciesRepository,
+  isStagingOrProdEnv
+} from '../../../packages/db/lib/agency-access-policies-repository.mjs';
+import {
   BUILTIN_ROLE_TEMPLATES,
   PERMISSION_CATALOG,
   ALL_PERMISSIONS,
@@ -16,11 +20,13 @@ import {
 } from '../../../packages/platform-core/src/agency-governance-2-0.mjs';
 import {
   ACCESS_SCOPES,
+  canRoleGrantPolicy,
   evaluateDataAccess,
   isPlatformAdminActor
 } from '../../../packages/platform-core/src/security/route-authz.mjs';
 
 const govRepo = createAgencyGovernanceRepository();
+const policiesRepo = createAgencyAccessPoliciesRepository();
 
 function getCallerRole(actor) {
   return String(actor?.membership?.role || actor?.user?.role || 'member').toLowerCase();
@@ -431,20 +437,39 @@ export async function handleAgency2Routes(req, res, ctx) {
   // 8. Zero-Trust Access Management (Overview, Grants, Exclusions, Revocations, Preview)
   if (subPath.startsWith('/access-management')) {
     const amSub = subPath.replace(/^\/access-management/, '') || '/';
-    state.accessPolicies = state.accessPolicies || [];
-    const agencyMembers = (state.memberships || []).filter(m => m.agencyId === agency.id);
-    const agencyUsers = agencyMembers.map(m => {
-      const u = (state.users || []).find(usr => usr.id === m.userId) || {};
-      return { id: m.userId, name: u.name || m.userId, email: u.email || '', status: u.status || 'active', role: m.role, membershipStatus: m.status || 'active', locationIds: m.locationIds || [] };
-    });
-    const agencyPolicies = state.accessPolicies.filter(p => p.agencyId === agency.id);
-    const activePolicies = agencyPolicies.filter(p => !p.revokedAt && (!p.expiresAt || Date.parse(p.expiresAt) > Date.now()));
+    if (!pgPool && isStagingOrProdEnv()) {
+      sendJson(res, 503, { error: 'PostgreSQL database required for access policy management', code: 'POLICY_PERSISTENCE_REQUIRED' });
+      return true;
+    }
+
+    const activeLocId = ctx.activeLocation?.id || null;
+    const loadAgencyAccessSnapshot = async () => {
+      if (pgPool) {
+        return runInTenantTx(pgPool, { agencyId: agency.id, locationId: activeLocId, actorId }, async (tx) => {
+          const [members, policies] = await Promise.all([
+            policiesRepo.listAgencyMembersWithUsers(tx),
+            policiesRepo.listAgencyPolicies(tx, { includeRevoked: true, includeExpired: true })
+          ]);
+          return { agencyUsers: members, agencyPolicies: policies };
+        });
+      }
+      state.accessPolicies = state.accessPolicies || [];
+      const agencyMembers = (state.memberships || []).filter(m => m.agencyId === agency.id);
+      const agencyUsers = agencyMembers.map(m => {
+        const u = (state.users || []).find(usr => usr.id === m.userId) || {};
+        return { id: m.userId, userId: m.userId, name: u.name || m.userId, email: u.email || '', status: u.status || 'active', role: m.role, membershipStatus: m.status || 'active', locationIds: m.locationIds || [] };
+      });
+      const agencyPolicies = state.accessPolicies.filter(p => p.agencyId === agency.id);
+      return { agencyUsers, agencyPolicies };
+    };
 
     if (method === 'GET' && amSub === '/overview') {
       if (!requireAdminOrPerm(actor, 'agency:users:manage')) {
         sendJson(res, 403, { error: 'Forbidden: access management requires admin authority', code: 'FORBIDDEN' });
         return true;
       }
+      const { agencyUsers, agencyPolicies } = await loadAgencyAccessSnapshot();
+      const activePolicies = agencyPolicies.filter(p => !p.revokedAt && (!p.expiresAt || Date.parse(p.expiresAt) > Date.now()));
       const excludedUserIds = new Set(activePolicies.filter(p => p.effect === 'deny').map(p => p.subjectId));
       const agencyWideUserIds = new Set(activePolicies.filter(p => p.effect === 'allow' && p.dataScope === 'agency' && p.subjectId).map(p => p.subjectId));
       const hasAllActiveAgencyGrant = activePolicies.some(p => p.effect === 'allow' && p.subjectType === 'all_active_users' && p.dataScope === 'agency');
@@ -463,54 +488,153 @@ export async function handleAgency2Routes(req, res, ctx) {
     }
 
     if (method === 'POST' && amSub === '/grants') {
-      if (callerRole !== 'owner' && callerRole !== 'admin') {
-        sendJson(res, 403, { error: 'Only agency owner or admin may grant access policies', code: 'FORBIDDEN' });
+      const body = (await readBody(req)) || {};
+      const { module = 'crm', permission, dataScope = 'own', targetType = 'user', userIds = [], teamIds = [], locationIds = [], expiresAt = null, reason = '' } = body;
+
+      const authority = canRoleGrantPolicy({ callerRole, module, permission, dataScope });
+      if (!authority.allowed) {
+        sendJson(res, authority.code === 'INVALID_DATA_SCOPE' ? 400 : 403, { error: authority.reason, code: authority.code });
         return true;
       }
-      const body = (await readBody(req)) || {};
-      const { module = 'crm', permission, dataScope = 'own', targetType = 'user', userIds = [], locationIds = [], expiresAt = null, reason = '' } = body;
+      if (!['user', 'all_active_users', 'team'].includes(targetType)) {
+        sendJson(res, 400, { error: 'Invalid targetType (must be user, all_active_users, or team)', code: 'INVALID_TARGET_TYPE' });
+        return true;
+      }
+      const normMod = String(module).toLowerCase();
+      if (normMod !== '*' && !PERMISSION_CATALOG[normMod]) {
+        sendJson(res, 400, { error: 'Invalid module', code: 'INVALID_MODULE' });
+        return true;
+      }
       if (!permission || (permission !== '*' && !ALL_PERMISSIONS.includes(permission))) {
         sendJson(res, 400, { error: 'Invalid or unrecognized permission', code: 'INVALID_PERMISSION' });
         return true;
       }
-      if (!ACCESS_SCOPES.includes(dataScope)) {
-        sendJson(res, 400, { error: 'Invalid dataScope', code: 'INVALID_DATA_SCOPE' });
+      if (normMod !== '*' && permission !== '*' && !PERMISSION_CATALOG[normMod].includes(permission)) {
+        sendJson(res, 400, { error: `Permission ${permission} does not belong to module ${normMod}`, code: 'MODULE_PERMISSION_MISMATCH' });
         return true;
       }
-      if (body.isPlatformAdmin || permission === 'platform:admin') {
+      if (body.isPlatformAdmin) {
         sendJson(res, 403, { error: 'Cannot grant platform-admin privilege from agency scope', code: 'ESCALATION_FORBIDDEN' });
         return true;
       }
-      if (targetType === 'user') {
-        if (!Array.isArray(userIds) || userIds.length === 0 || userIds.length > 500) {
-          sendJson(res, 400, { error: 'userIds must be a non-empty array (max 500)', code: 'INVALID_TARGET_USERS' });
+      if (expiresAt !== null && expiresAt !== undefined && expiresAt !== '') {
+        const expMs = Date.parse(expiresAt);
+        if (Number.isNaN(expMs) || expMs <= Date.now()) {
+          sendJson(res, 400, { error: 'expiresAt must be a valid future timestamp', code: 'INVALID_EXPIRY' });
           return true;
         }
-        const agencyUserIdSet = new Set(agencyUsers.map(u => u.id));
-        for (const uid of userIds) {
-          if (!agencyUserIdSet.has(uid)) {
+      }
+
+      const { agencyUsers } = await loadAgencyAccessSnapshot();
+      const agencyUserMap = new Map(agencyUsers.map(u => [u.id, u]));
+      const cleanLocIds = Array.isArray(locationIds) ? Array.from(new Set(locationIds.map(String).filter(Boolean))) : [];
+      const cleanTeamIds = Array.isArray(teamIds) ? Array.from(new Set(teamIds.map(String).filter(Boolean))) : [];
+
+      let subjects = [null];
+      if (targetType === 'user') {
+        if (!Array.isArray(userIds) || userIds.length === 0) {
+          sendJson(res, 400, { error: 'userIds must be a non-empty array', code: 'INVALID_TARGET_USERS' });
+          return true;
+        }
+        const uniqueUsers = Array.from(new Set(userIds.map(String).filter(Boolean)));
+        if (uniqueUsers.length === 0 || uniqueUsers.length > 500) {
+          sendJson(res, 400, { error: 'userIds must contain 1 to 500 unique users', code: 'INVALID_TARGET_USERS' });
+          return true;
+        }
+        for (const uid of uniqueUsers) {
+          const member = agencyUserMap.get(uid);
+          if (!member) {
             sendJson(res, 403, { error: 'Cannot grant access to user outside your agency', code: 'CROSS_TENANT_USER_FORBIDDEN' });
             return true;
           }
+          if (member.membershipStatus !== 'active' || member.status !== 'active') {
+            sendJson(res, 400, { error: `Target user ${uid} does not have an active membership`, code: 'INACTIVE_TARGET_USER' });
+            return true;
+          }
+          if (member.role === 'owner' && callerRole !== 'owner') {
+            sendJson(res, 403, { error: 'Admin cannot modify owner access policies', code: 'OWNER_PROTECTION' });
+            return true;
+          }
         }
-      }
-      if (expiresAt && Number.isNaN(Date.parse(expiresAt))) {
-        sendJson(res, 400, { error: 'Invalid expiresAt timestamp', code: 'INVALID_EXPIRY' });
-        return true;
+        subjects = uniqueUsers;
+      } else if (targetType === 'team') {
+        if (cleanTeamIds.length === 0 || cleanTeamIds.length > 100) {
+          sendJson(res, 400, { error: 'teamIds must be a non-empty array for team grants', code: 'INVALID_TARGET_TEAMS' });
+          return true;
+        }
+        subjects = cleanTeamIds;
       }
 
+      if (pgPool) {
+        try {
+          const created = await runInTenantTx(pgPool, { agencyId: agency.id, locationId: activeLocId, actorId }, async (tx) => {
+            if (cleanLocIds.length > 0) {
+              const locCheck = await policiesRepo.validateAgencyLocations(tx, cleanLocIds);
+              if (!locCheck.valid) {
+                const err = new Error('Location does not belong to this agency');
+                err.code = 'INVALID_LOCATION';
+                throw err;
+              }
+            }
+            if (targetType === 'team') {
+              const teamCheck = await policiesRepo.validateAgencyTeams(tx, cleanTeamIds);
+              if (!teamCheck.valid) {
+                const err = new Error('Team does not belong to this agency');
+                err.code = 'INVALID_TEAM';
+                throw err;
+              }
+            }
+            const grantInputs = subjects.map(sid => ({
+              subjectType: targetType,
+              subjectId: sid,
+              module: normMod,
+              permission,
+              dataScope,
+              locationIds: cleanLocIds,
+              expiresAt: expiresAt || null,
+              reason: String(reason || '').slice(0, 200)
+            }));
+            return policiesRepo.createGrantsTransactional(tx, { grants: grantInputs, actorId });
+          });
+          auditLog?.('agency.access_policy.granted', actor, { count: created.length, module: normMod, permission, dataScope, targetType });
+          sendJson(res, 201, { policies: created });
+          return true;
+        } catch (err) {
+          if (err.code === 'INVALID_LOCATION' || err.code === 'INVALID_TEAM') {
+            sendJson(res, 403, { error: err.message, code: err.code });
+            return true;
+          }
+          throw err;
+        }
+      }
+
+      // Dev/test JSON fallback
+      if (cleanLocIds.length > 0) {
+        const agencyLocIds = new Set((state.locations || []).filter(l => l.agencyId === agency.id).map(l => l.id));
+        if (cleanLocIds.some(lid => !agencyLocIds.has(lid))) {
+          sendJson(res, 403, { error: 'Location does not belong to this agency', code: 'INVALID_LOCATION' });
+          return true;
+        }
+      }
+      if (targetType === 'team') {
+        const agencyTeamIds = new Set((state.agencyTeams || []).filter(t => t.agencyId === agency.id).map(t => t.id));
+        if (cleanTeamIds.some(tid => !agencyTeamIds.has(tid))) {
+          sendJson(res, 403, { error: 'Team does not belong to this agency', code: 'INVALID_TEAM' });
+          return true;
+        }
+      }
+      state.accessPolicies = state.accessPolicies || [];
       const created = [];
-      const subjects = targetType === 'all_active_users' ? [null] : userIds;
       for (const sid of subjects) {
         const policy = {
           id: randomUUID(),
           agencyId: agency.id,
-          subjectType: targetType === 'all_active_users' ? 'all_active_users' : 'user',
+          subjectType: targetType,
           subjectId: sid,
-          module: String(module).toLowerCase(),
+          module: normMod,
           permission,
           dataScope,
-          locationIds: Array.isArray(locationIds) ? locationIds : [],
+          locationIds: cleanLocIds,
           effect: 'allow',
           expiresAt: expiresAt || null,
           grantedBy: actorId,
@@ -523,7 +647,7 @@ export async function handleAgency2Routes(req, res, ctx) {
         created.push(policy);
       }
       await saveState?.();
-      auditLog?.('agency.access_policy.granted', actor, { count: created.length, module, permission, dataScope, targetType });
+      auditLog?.('agency.access_policy.granted', actor, { count: created.length, module: normMod, permission, dataScope, targetType });
       sendJson(res, 201, { policies: created });
       return true;
     }
@@ -534,34 +658,77 @@ export async function handleAgency2Routes(req, res, ctx) {
         return true;
       }
       const body = (await readBody(req)) || {};
-      const { userIds = [], module = '*', permission = '*', reason = 'Explicit admin exclusion' } = body;
-      const agencyUserIdSet = new Set(agencyUsers.map(u => u.id));
+      const { userIds = [], module = '*', permission = '*', locationIds = [], reason = 'Explicit admin exclusion' } = body;
       if (!Array.isArray(userIds) || userIds.length === 0) {
         sendJson(res, 400, { error: 'userIds array required', code: 'INVALID_TARGET_USERS' });
         return true;
       }
-      for (const uid of userIds) {
-        if (!agencyUserIdSet.has(uid)) {
+      const uniqueUsers = Array.from(new Set(userIds.map(String).filter(Boolean)));
+      if (uniqueUsers.length === 0 || uniqueUsers.length > 500) {
+        sendJson(res, 400, { error: 'userIds must contain 1 to 500 unique users', code: 'INVALID_TARGET_USERS' });
+        return true;
+      }
+
+      const { agencyUsers } = await loadAgencyAccessSnapshot();
+      const agencyUserMap = new Map(agencyUsers.map(u => [u.id, u]));
+      for (const uid of uniqueUsers) {
+        const targetMember = agencyUserMap.get(uid);
+        if (!targetMember) {
           sendJson(res, 403, { error: 'Cannot exclude user outside your agency', code: 'CROSS_TENANT_USER_FORBIDDEN' });
           return true;
         }
-        const targetMember = agencyMembers.find(m => m.userId === uid);
-        if (targetMember?.role === 'owner' && callerRole !== 'owner') {
+        if (targetMember.role === 'owner' && callerRole !== 'owner') {
           sendJson(res, 403, { error: 'Admin cannot exclude agency owner', code: 'OWNER_PROTECTION' });
           return true;
         }
       }
+
+      const cleanLocIds = Array.isArray(locationIds) ? Array.from(new Set(locationIds.map(String).filter(Boolean))) : [];
+      const normMod = String(module).toLowerCase();
+
+      if (pgPool) {
+        const created = await runInTenantTx(pgPool, { agencyId: agency.id, locationId: activeLocId, actorId }, async (tx) => {
+          if (cleanLocIds.length > 0) {
+            const locCheck = await policiesRepo.validateAgencyLocations(tx, cleanLocIds);
+            if (!locCheck.valid) {
+              const err = new Error('Location does not belong to this agency');
+              err.code = 'INVALID_LOCATION';
+              throw err;
+            }
+          }
+          const exclusions = uniqueUsers.map(uid => ({
+            subjectId: uid,
+            module: normMod,
+            permission,
+            locationIds: cleanLocIds,
+            reason: String(reason || '').slice(0, 200)
+          }));
+          return policiesRepo.createExclusionsTransactional(tx, { exclusions, actorId });
+        }).catch(err => {
+          if (err.code === 'INVALID_LOCATION') {
+            sendJson(res, 403, { error: err.message, code: err.code });
+            return null;
+          }
+          throw err;
+        });
+        if (!created) return true;
+        auditLog?.('agency.access_policy.excluded', actor, { userIds: uniqueUsers, module: normMod, permission });
+        sendJson(res, 201, { exclusions: created });
+        return true;
+      }
+
+      state.accessPolicies = state.accessPolicies || [];
       const created = [];
-      for (const uid of userIds) {
+      for (const uid of uniqueUsers) {
         const policy = {
           id: randomUUID(),
           agencyId: agency.id,
           subjectType: 'exclusion',
           subjectId: uid,
-          module: String(module).toLowerCase(),
+          module: normMod,
           permission,
           dataScope: 'none',
-          locationIds: [],
+          locationIds: cleanLocIds,
           effect: 'deny',
           expiresAt: null,
           grantedBy: actorId,
@@ -574,7 +741,7 @@ export async function handleAgency2Routes(req, res, ctx) {
         created.push(policy);
       }
       await saveState?.();
-      auditLog?.('agency.access_policy.excluded', actor, { userIds, module, permission });
+      auditLog?.('agency.access_policy.excluded', actor, { userIds: uniqueUsers, module: normMod, permission });
       sendJson(res, 201, { exclusions: created });
       return true;
     }
@@ -585,12 +752,12 @@ export async function handleAgency2Routes(req, res, ctx) {
         return true;
       }
       const body = (await readBody(req)) || {};
-      const { policyIds = [], userIds = [], module = null, offboardUserId = null } = body;
-      const nowIso = new Date().toISOString();
-      let revokedCount = 0;
+      const { policyIds = [], userIds = [], module = null, locationId = null, offboardUserId = null } = body;
+      const { agencyUsers, agencyPolicies } = await loadAgencyAccessSnapshot();
+      const agencyUserMap = new Map(agencyUsers.map(u => [u.id, u]));
 
       if (offboardUserId) {
-        const targetMember = agencyMembers.find(m => m.userId === offboardUserId);
+        const targetMember = agencyUserMap.get(offboardUserId);
         if (!targetMember) {
           sendJson(res, 404, { error: 'Member not found in agency', code: 'MEMBER_NOT_FOUND' });
           return true;
@@ -599,8 +766,25 @@ export async function handleAgency2Routes(req, res, ctx) {
           sendJson(res, 403, { error: 'Cannot offboard agency owner', code: 'OWNER_PROTECTION' });
           return true;
         }
-        targetMember.status = 'revoked';
-        targetMember.revokedAt = nowIso;
+      }
+
+      if (pgPool) {
+        const revoked = await runInTenantTx(pgPool, { agencyId: agency.id, locationId: activeLocId, actorId }, async (tx) => {
+          return policiesRepo.revokeTransactional(tx, { policyIds, userIds, module, locationId, offboardUserId, actorId });
+        });
+        auditLog?.('agency.access_policy.revoked', actor, { revokedCount: revoked.length, offboardUserId, module, locationId });
+        sendJson(res, 200, { success: true, revokedCount: revoked.length, offboardUserId: offboardUserId || null });
+        return true;
+      }
+
+      const nowIso = new Date().toISOString();
+      let revokedCount = 0;
+      if (offboardUserId) {
+        const targetMember = (state.memberships || []).find(m => m.agencyId === agency.id && m.userId === offboardUserId);
+        if (targetMember) {
+          targetMember.status = 'revoked';
+          targetMember.revokedAt = nowIso;
+        }
         for (const sess of (state.sessions || [])) {
           if (sess.userId === offboardUserId && (!sess.agencyId || sess.agencyId === agency.id)) {
             sess.revokedAt = nowIso;
@@ -613,14 +797,15 @@ export async function handleAgency2Routes(req, res, ctx) {
         const matchPolicy = Array.isArray(policyIds) && policyIds.includes(p.id);
         const matchUser = (Array.isArray(userIds) && userIds.includes(p.subjectId)) || (offboardUserId && p.subjectId === offboardUserId);
         const matchMod = module && p.module === String(module).toLowerCase();
-        if (matchPolicy || matchUser || matchMod) {
+        const matchLoc = locationId && Array.isArray(p.locationIds) && p.locationIds.includes(locationId);
+        if (matchPolicy || matchUser || matchMod || matchLoc) {
           p.revokedAt = nowIso;
           p.revokedBy = actorId;
           revokedCount++;
         }
       }
       await saveState?.();
-      auditLog?.('agency.access_policy.revoked', actor, { revokedCount, offboardUserId, module });
+      auditLog?.('agency.access_policy.revoked', actor, { revokedCount, offboardUserId, module, locationId });
       sendJson(res, 200, { success: true, revokedCount, offboardUserId: offboardUserId || null });
       return true;
     }
@@ -632,17 +817,29 @@ export async function handleAgency2Routes(req, res, ctx) {
       }
       const targetUserId = queryUrl.searchParams.get('userId');
       const targetModule = queryUrl.searchParams.get('module') || 'crm';
-      const targetMember = agencyMembers.find(m => m.userId === targetUserId);
+      const { agencyUsers, agencyPolicies } = await loadAgencyAccessSnapshot();
+      const targetMember = agencyUsers.find(m => m.id === targetUserId);
       if (!targetMember) {
         sendJson(res, 404, { error: 'Member not found in agency' });
         return true;
       }
-      const targetUser = (state.users || []).find(u => u.id === targetUserId) || { id: targetUserId, status: 'active' };
-      const simulatedActor = { user: targetUser, membership: targetMember, locations: targetMember.locationIds || [] };
+      let teamIds = [];
+      if (pgPool) {
+        teamIds = await runInTenantTx(pgPool, { agencyId: agency.id, locationId: activeLocId, actorId }, tx =>
+          policiesRepo.listActiveTeamIdsForUser(tx, targetUserId)
+        );
+      } else {
+        teamIds = (state.agencyTeamMembers || []).filter(m => m.agencyId === agency.id && m.userId === targetUserId).map(m => m.teamId);
+      }
+      const simulatedActor = {
+        user: { id: targetMember.id, status: targetMember.status },
+        membership: { agencyId: agency.id, role: targetMember.role, status: targetMember.membershipStatus, locationIds: targetMember.locationIds },
+        locations: targetMember.locationIds || []
+      };
       const perms = PERMISSION_CATALOG[targetModule] || ALL_PERMISSIONS.slice(0, 6);
       const preview = perms.map(perm => ({
         permission: perm,
-        ...evaluateDataAccess({ actor: simulatedActor, permission: perm, module: targetModule, policies: agencyPolicies })
+        ...evaluateDataAccess({ actor: simulatedActor, permission: perm, module: targetModule, policies: agencyPolicies, teamIds })
       }));
       sendJson(res, 200, { userId: targetUserId, module: targetModule, role: targetMember.role, preview });
       return true;

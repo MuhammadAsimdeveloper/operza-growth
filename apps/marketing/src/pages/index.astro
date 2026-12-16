@@ -7,26 +7,123 @@ import MarketingLayout from '../layouts/MarketingLayout.astro';
   description="Unified multi-tenant CRM, durable workflow automation, scheduling, funnels, and governed AI infrastructure for agencies."
   canonicalPath="/"
 >
-  <section style="padding: 2rem 0;">
-    <h1>Multi-Tenant CRM, Durable Workflows &amp; Governed AI</h1>
-    <p>
-      Operza Growth unifies contacts, pipelines, scheduling, funnels, omnichannel conversations,
-      and bounded AI agents on a PostgreSQL Row-Level Security foundation.
-    </p>
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="hero-copy">
+      <p class="eyebrow">THE AGENCY GROWTH WORKSPACE</p>
+      <h1 id="hero-title">Turn more leads into lasting client growth.</h1>
+      <p class="hero-intro">
+        Bring your CRM, sales pipeline, conversations, and follow-up automations into one clear workspace—so your team can keep every opportunity moving.
+      </p>
+      <div class="hero-actions">
+        <a class="button button-primary" href="/contact">Talk with our team</a>
+        <a class="button button-secondary" href="/features">Explore the platform <span aria-hidden="true">→</span></a>
+      </div>
+      <p class="hero-note">Built for agencies coordinating people, clients, and repeatable work.</p>
+    </div>
+    <aside class="hero-panel" aria-label="A connected client growth journey">
+      <p class="panel-label">ONE CONNECTED JOURNEY</p>
+      <ol class="journey">
+        <li><span class="journey-number">01</span><span><strong>Capture</strong><small>Forms, funnels, and conversations</small></span></li>
+        <li><span class="journey-number">02</span><span><strong>Organize</strong><small>Contacts, tasks, and opportunities</small></span></li>
+        <li><span class="journey-number">03</span><span><strong>Follow through</strong><small>Workflows, approvals, and reporting</small></span></li>
+      </ol>
+      <p class="panel-footnote">Keep the next step visible to the whole team.</p>
+    </aside>
   </section>
 
-  <section class="grid" aria-label="Core Platform Capabilities">
-    <article class="card">
-      <h2>Tenant-Isolated CRM &amp; Pipelines</h2>
-      <p>Contacts, opportunities, tasks, forms, and reviews backed by TenantTx and PostgreSQL FORCE RLS.</p>
-    </article>
-    <article class="card">
-      <h2>Durable Workflow Engine V2</h2>
-      <p>Visual @xyflow/react builder, optimistic versioning, durable leases, and approval-gated actions.</p>
-    </article>
-    <article class="card">
-      <h2>Sites, Funnels &amp; Calendar V2</h2>
-      <p>Versioned page publishing, DNS-verified custom domains, and GiST-enforced appointment scheduling.</p>
-    </article>
+  <section class="capabilities" aria-labelledby="capabilities-title">
+    <div class="section-heading">
+      <p class="eyebrow">A PRACTICAL OPERATING SYSTEM</p>
+      <h2 id="capabilities-title">The work behind growth, in one place.</h2>
+    </div>
+    <div class="grid" aria-label="Core platform capabilities">
+      <article class="card">
+        <span class="card-kicker">01 / RELATIONSHIPS</span>
+        <h3>CRM &amp; sales pipeline</h3>
+        <p>Keep contact history, conversations, tasks, and opportunities together from first inquiry through renewal.</p>
+        <a href="/features">See CRM features <span aria-hidden="true">→</span></a>
+      </article>
+      <article class="card">
+        <span class="card-kicker">02 / OPERATIONS</span>
+        <h3>Workflows with oversight</h3>
+        <p>Build repeatable follow-up and delivery processes, with approval steps for actions that need a person’s review.</p>
+        <a href="/features">Explore automation <span aria-hidden="true">→</span></a>
+      </article>
+      <article class="card">
+        <span class="card-kicker">03 / CONVERSION</span>
+        <h3>Sites, funnels &amp; scheduling</h3>
+        <p>Connect public pages, lead capture, and appointments to the same client workspace your team already uses.</p>
+        <a href="/features">View platform features <span aria-hidden="true">→</span></a>
+      </article>
+    </div>
+  </section>
+
+  <section class="closing-cta" aria-labelledby="closing-title">
+    <div>
+      <p class="eyebrow">MAKE THE NEXT STEP CLEAR</p>
+      <h2 id="closing-title">Build a more connected way to grow.</h2>
+    </div>
+    <a class="button button-light" href="/contact">Start a conversation <span aria-hidden="true">→</span></a>
   </section>
 </MarketingLayout>
+
+<style>
+  .hero {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(300px, 0.85fr);
+    gap: clamp(2rem, 6vw, 5.5rem);
+    align-items: center;
+    padding: clamp(3rem, 8vw, 6.75rem) 0;
+  }
+  .hero-copy { max-width: 690px; }
+  .eyebrow, .panel-label, .card-kicker {
+    margin: 0 0 1rem;
+    color: #4f46e5;
+    font-size: 0.75rem;
+    font-weight: 750;
+    letter-spacing: 0.12em;
+  }
+  h1, h2, h3, p { margin-top: 0; }
+  h1 { max-width: 680px; margin-bottom: 1.25rem; font-size: clamp(2.7rem, 5.6vw, 4.8rem); line-height: 1.04; letter-spacing: -0.055em; }
+  .hero-intro { max-width: 610px; color: #475569; font-size: clamp(1.05rem, 1.6vw, 1.2rem); line-height: 1.7; }
+  .hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.85rem; margin-top: 2rem; }
+  .button { display: inline-flex; align-items: center; justify-content: center; gap: 0.55rem; min-height: 48px; padding: 0.75rem 1.15rem; border: 1px solid transparent; border-radius: 0.7rem; font-weight: 700; transition: transform 150ms ease, background 150ms ease, border-color 150ms ease; }
+  .button:hover { transform: translateY(-1px); }
+  .button-primary { color: #fff; background: #4338ca; }
+  .button-primary:hover { color: #fff; background: #3730a3; }
+  .button-secondary { border-color: #cbd5e1; background: #fff; }
+  .button-secondary:hover { border-color: #818cf8; }
+  .hero-note { margin: 1.15rem 0 0; color: #64748b; font-size: 0.9rem; }
+  .hero-panel { padding: clamp(1.4rem, 3vw, 2.25rem); border: 1px solid #dbe3f1; border-radius: 1.2rem; background: linear-gradient(145deg, #fff 0%, #eef2ff 100%); box-shadow: 0 24px 60px -42px #3730a3; }
+  .panel-label { color: #64748b; }
+  .journey { display: grid; gap: 0.85rem; margin: 1.5rem 0; padding: 0; list-style: none; }
+  .journey li { display: flex; align-items: center; gap: 1rem; padding: 1rem; border: 1px solid #e2e8f0; border-radius: 0.8rem; background: rgba(255,255,255,0.86); }
+  .journey-number { display: grid; width: 2.3rem; height: 2.3rem; flex: 0 0 auto; place-items: center; border-radius: 0.7rem; color: #4338ca; background: #eef2ff; font-size: 0.78rem; font-weight: 750; }
+  .journey strong, .journey small { display: block; }
+  .journey strong { margin-bottom: 0.12rem; }
+  .journey small { color: #64748b; line-height: 1.4; }
+  .panel-footnote { margin: 0; color: #64748b; font-size: 0.88rem; }
+  .capabilities { padding: 1rem 0 clamp(3rem, 7vw, 5rem); }
+  .section-heading { max-width: 650px; margin-bottom: 2rem; }
+  .section-heading h2, .closing-cta h2 { margin-bottom: 0; font-size: clamp(1.8rem, 3.2vw, 2.65rem); line-height: 1.15; letter-spacing: -0.035em; }
+  .grid { margin-top: 0; }
+  .card { padding: 1.5rem; border-radius: 1rem; box-shadow: 0 14px 40px -38px #0f172a; }
+  .card-kicker { display: block; margin-bottom: 1.1rem; color: #6366f1; font-size: 0.68rem; }
+  .card h3 { margin-bottom: 0.65rem; font-size: 1.22rem; letter-spacing: -0.02em; }
+  .card p { min-height: 4.5rem; margin-bottom: 1.15rem; color: #64748b; }
+  .card a { color: #4338ca; font-weight: 700; }
+  .closing-cta { display: flex; align-items: center; justify-content: space-between; gap: 1.5rem; padding: clamp(1.5rem, 4vw, 2.5rem); border-radius: 1.2rem; color: #fff; background: #172554; }
+  .closing-cta .eyebrow { color: #a5b4fc; }
+  .button-light { flex: 0 0 auto; color: #172554; background: #fff; }
+  .button-light:hover { color: #172554; background: #e0e7ff; }
+  @media (max-width: 760px) {
+    .hero { grid-template-columns: 1fr; gap: 2rem; padding-top: 3rem; }
+    .hero-panel { max-width: none; }
+    .card p { min-height: auto; }
+    .closing-cta { align-items: flex-start; flex-direction: column; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .button { transition: none; }
+    .button:hover { transform: none; }
+  }
+</style>

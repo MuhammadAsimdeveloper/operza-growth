@@ -62,10 +62,11 @@ function makeMockTx(store = { forms: [], submissions: [], tasks: [], reviews: []
         return { rows: f ? [f] : [], rowCount: f ? 1 : 0 };
       }
       if (n.startsWith('INSERT INTO tasks')) {
-        const [id, agencyId, locationId, title, notes, contactId, opportunityId, assignedTo, priority, status, dueDate] = params;
+        const [id, agencyId, locationId, title, notes, contactId, opportunityId, assignedTo, ownerUserId, createdBy, teamId, priority, status, dueDate] = params;
         const row = {
           id, agency_id: agencyId, location_id: locationId, title, notes,
           contact_id: contactId, opportunity_id: opportunityId, assigned_to: assignedTo,
+          owner_user_id: ownerUserId, created_by: createdBy, team_id: teamId,
           priority, status, due_date: dueDate, completed_at: null,
           created_at: '2026-11-25T10:00:00.000Z', updated_at: '2026-11-25T10:00:00.000Z'
         };
@@ -78,10 +79,11 @@ function makeMockTx(store = { forms: [], submissions: [], tasks: [], reviews: []
         return { rows, rowCount: rows.length };
       }
       if (n.startsWith('UPDATE tasks SET')) {
-        const [a, l, id, title, notes, assignedTo, priority, status, dueDate, completedAt] = params;
+        const [a, l, id, title, notes, assignedTo, ownerUserId, teamId, priority, status, dueDate, completedAt] = params;
         const t = store.tasks.find(x => x.agency_id === a && x.location_id === l && x.id === id);
         if (!t) return { rows: [], rowCount: 0 };
         t.title = title; t.notes = notes; t.assigned_to = assignedTo;
+        t.owner_user_id = ownerUserId; t.team_id = teamId;
         t.priority = priority; t.status = status; t.due_date = dueDate; t.completed_at = completedAt;
         return { rows: [t], rowCount: 1 };
       }

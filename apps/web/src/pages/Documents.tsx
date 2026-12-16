@@ -745,12 +745,9 @@ function SignDocumentModal({
     setLoading(true);
     setError(null);
 
-    let sigData = '';
-    if (mode === 'draw' && canvasRef.current) {
-      sigData = canvasRef.current.toDataURL('image/png');
-    } else {
-      sigData = `typed:${typedSignature}`;
-    }
+    const sigData = mode === 'draw' && canvasRef.current
+      ? canvasRef.current.toDataURL('image/png')
+      : `typed:${typedSignature}`;
 
     try {
       await api.documents.sign(doc.id, signer.trim(), sigData);

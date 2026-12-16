@@ -43,6 +43,19 @@ export default function ContactDetail() {
 
   const contact = profile360?.contact || state.contacts.find((c) => c.id === id);
 
+  useEffect(() => {
+    if (!contact?.id) return;
+    setTimelineLoading(true);
+    api.contacts.getTimeline(contact.id)
+      .then((res) => {
+        if (res?.timeline && Array.isArray(res.timeline)) {
+          setTimelineEvents(res.timeline);
+        }
+      })
+      .catch(() => {})
+      .finally(() => setTimelineLoading(false));
+  }, [contact?.id]);
+
   if (!contact) {
     return (
       <main className="operza-dashboard atlas-dashboard">
@@ -68,19 +81,6 @@ export default function ContactDetail() {
     .sort((a, b) => a.start.localeCompare(b.start));
   const invoices = state.invoices.filter((i) => i.contactId === contact.id);
   const name = `${contact.firstName} ${contact.lastName}`;
-
-  useEffect(() => {
-    if (!contact?.id) return;
-    setTimelineLoading(true);
-    api.contacts.getTimeline(contact.id)
-      .then((res) => {
-        if (res?.timeline && Array.isArray(res.timeline)) {
-          setTimelineEvents(res.timeline);
-        }
-      })
-      .catch(() => {})
-      .finally(() => setTimelineLoading(false));
-  }, [contact?.id]);
 
   const addNote = () => {
     if (!noteDraft.trim()) return;

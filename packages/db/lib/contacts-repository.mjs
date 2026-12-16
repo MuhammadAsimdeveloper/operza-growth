@@ -158,6 +158,11 @@ export function createContactsRepository() {
         );
       }
 
+      // Apply zero-trust ownership/access filter BEFORE sorting, counting, and pagination
+      if (typeof options.filterFn === 'function') {
+        items = items.filter(options.filterFn);
+      }
+
       // Sorting with explicit allowlist
       const ALLOWED_SORT_FIELDS = ['createdAt', 'updatedAt', 'firstName', 'lastName', 'email', 'phone', 'company', 'status', 'leadScore'];
       const sortField = ALLOWED_SORT_FIELDS.includes(options.sort) ? options.sort : 'createdAt';
@@ -173,8 +178,9 @@ export function createContactsRepository() {
       });
 
       const total = items.length;
+      const maxCap = Math.min(1000, Math.max(200, Number(options.maxLimit) || 200));
       const page = Math.max(1, Number(options.page) || 1);
-      const limit = Math.min(200, Math.max(1, Number(options.limit) || 25));
+      const limit = Math.min(maxCap, Math.max(1, Number(options.limit) || 25));
       const startIdx = (page - 1) * limit;
       const pageData = items.slice(startIdx, startIdx + limit);
       const totalPages = Math.ceil(total / limit);

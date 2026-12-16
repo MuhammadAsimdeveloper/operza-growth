@@ -321,39 +321,24 @@ Operza provides an exhaustive, RESTful API and WebSocket event hub:
 
 ## 🧪 Verification & Testing
 
-Operza's comprehensive automated test suite defines **277 automated checks across 5 test suites**, including 89 end-to-end API integration scenarios (`scripts/test-e2e.mjs`) covering tenant APIs, workflow approvals, provider onboarding, consent records, Copilot proposal safety, public ingress, security controls, the flagship business journey, encrypted secret vault, authoritative proposal execution, commercial plan upgrades, and autonomous outbox worker processing.
+The automated checks are split across the workflow engine, platform core, database, API, SEO, and end-to-end suites. The end-to-end script currently runs **116 system integration scenarios**; the SEO audit runs **106 checks**. Counts can change as coverage evolves.
 
 ```bash
-# Run workflow-engine (35 tests), platform-core (38 tests), DB repository (9 tests), SEO checks (106 checks), and 89 API scenarios:
+# Run unit, integration, SEO, and end-to-end suites
 npm test
 
-# Run frontend TypeScript typechecking & bundle build:
+# Run the frontend TypeScript check and production build
+npm run typecheck
 npm run build
+
+# Build the public Astro marketing site
+npm --workspace=@operza/marketing run build
+
+# Run frontend lint checks
+npm --workspace=@operza/web run lint
 ```
 
-Expected test result:
-```
-=====================================================
-🧪 Starting Operza End-to-End System Verification
-=====================================================
-...
-[TEST 85] Flagship Business Journey: Lead Capture → CRM → Qualification → Approval → Booking → Pipeline → Reporting
-✅ Full Flagship Business Journey verified end-to-end with durable auditability
-
-[TEST 86] Encrypted Secret Vault & Provider Verification with Real Adapter
-✅ Encrypted vault secret resolved and provider connection verified via Resend adapter
-
-[TEST 87] Authoritative Copilot Proposal Execution: Approved → Executed Mutation + Receipt
-✅ Governed Copilot proposal executed with immutable action receipt and verified CRM mutation
-
-[TEST 88] Commercial Plan Upgrade: POST /api/platform/plans/upgrade
-✅ Commercial plan upgraded to Growth with expanded limits (250 workflows, 15 seats)
-
-[TEST 89] Outbox Worker Lifecycle: Status, Enqueue & Autonomous Tick
-✅ Outbox event claimed, processed by trusted handler, and marked completed
-
-🎉 ALL 89 SYSTEM INTEGRATION TESTS PASSED CLEANLY! 🎉
-```
+The web lint configuration reports legacy `any` annotations, empty catch blocks, and hook dependency findings as warnings while keeping Rules of Hooks violations as errors. Review those warnings during frontend maintenance.
 
 ---
 

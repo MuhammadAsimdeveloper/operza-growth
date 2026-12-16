@@ -67,6 +67,12 @@ export function resolveActorPermissions(actor) {
   if (BUILTIN_ROLE_TEMPLATES[roleSlug]) {
     return BUILTIN_ROLE_TEMPLATES[roleSlug].permissions;
   }
+  if (roleSlug === 'member' && BUILTIN_ROLE_TEMPLATES.sales_agent) {
+    return BUILTIN_ROLE_TEMPLATES.sales_agent.permissions;
+  }
+  if (roleSlug === 'viewer' && BUILTIN_ROLE_TEMPLATES.read_only) {
+    return BUILTIN_ROLE_TEMPLATES.read_only.permissions;
+  }
   return getPermissionsForRole(roleSlug, actor.customRoles || []);
 }
 
@@ -99,14 +105,67 @@ export function isPlatformAdminActor(actor) {
   return Boolean(actor?.isPlatformAdmin === true || actor?.user?.isPlatformAdmin === true);
 }
 
+/** Bind a partially populated authenticated actor to the trusted route tenant. */
+export function bindActorToTenantContext(actor, { agencyId, locationId } = {}) {
+  if (!actor) return actor;
+  const currentAgencyId = actor.membership?.agencyId || actor.agencyId || null;
+  if (currentAgencyId && currentAgencyId !== agencyId) return actor;
+
+  const membership = { ...(actor.membership || {}) };
+  if (!currentAgencyId && agencyId) membership.agencyId = agencyId;
+  if (!Array.isArray(actor.locations) && !Array.isArray(membership.locationIds) && locationId) {
+    membership.locationIds = [locationId];
+  }
+  return {
+    ...actor,
+    ...(actor.agencyId ? {} : agencyId ? { agencyId } : {}),
+    membership
+  };
+}
+
 function isPolicyActive(policy, nowMs) {
   if (!policy || policy.revokedAt || policy.revoked_at) return false;
-  const exp = policy.expiresAt || policy.expires_at;
-  if (exp) {
+  const exp = policy.expiresAt ?? policy.expires_at;
+  if (exp !== null && exp !== undefined && exp !== '') {
     const expMs = Date.parse(exp);
-    if (!Number.isNaN(expMs) && expMs <= nowMs) return false;
+    if (Number.isNaN(expMs) || expMs <= nowMs) return false;
   }
   return true;
+}
+
+const RESTRICTED_ADMIN_ONLY_PERMS = new Set([
+  'platform:admin',
+  'agency:billing:manage',
+  'agency:users:manage',
+  'custom_roles:manage',
+  'agency:settings:write',
+  'billing:manage',
+  'billing:write'
+]);
+
+export function canRoleGrantPolicy({ callerRole, module, permission, dataScope }) {
+  const role = String(callerRole || '').toLowerCase();
+  const mod = String(module || '').toLowerCase();
+  const perm = String(permission || '');
+  if (perm === 'platform:admin' || perm.startsWith('platform:') || perm.startsWith('system:')) {
+    return { allowed: false, code: 'ESCALATION_FORBIDDEN', reason: 'Platform/system privileges cannot be granted from agency scope' };
+  }
+  if (!ACCESS_SCOPES.includes(dataScope)) {
+    return { allowed: false, code: 'INVALID_DATA_SCOPE', reason: 'Invalid dataScope' };
+  }
+  if (role === 'owner') {
+    return { allowed: true };
+  }
+  if (role === 'admin') {
+    if (mod === '*' && perm === '*') {
+      return { allowed: false, code: 'GRANT_AUTHORITY_EXCEEDED', reason: 'Admin cannot grant global wildcard permissions across all modules' };
+    }
+    if (RESTRICTED_ADMIN_ONLY_PERMS.has(perm)) {
+      return { allowed: false, code: 'GRANT_AUTHORITY_EXCEEDED', reason: `Admin lacks authority to delegate ${perm}` };
+    }
+    return { allowed: true };
+  }
+  return { allowed: false, code: 'FORBIDDEN', reason: 'Only agency owner or admin may grant access policies' };
 }
 
 function policyMatchesTarget(policy, module, permission) {
@@ -149,44 +208,62 @@ export function evaluateDataAccess({
   const roleSlug = String(actor.membership?.role || actor.user?.role || '').toLowerCase();
   const nowMs = now instanceof Date ? now.getTime() : Date.now();
 
+  if (!actorAgencyId) {
+    return deny('MISSING_AGENCY_CONTEXT');
+  }
+
   // 1. Cross-agency tenant boundary (never overridable by any policy)
-  if (resource?.agencyId && actorAgencyId && resource.agencyId !== actorAgencyId) {
+  if (resource?.agencyId && resource.agencyId !== actorAgencyId) {
     return deny('CROSS_TENANT_DENIED');
   }
 
   // 2. Location membership boundary
+  const rawActorLocs = Array.isArray(actor.locations)
+    ? actor.locations
+    : (Array.isArray(actor.membership?.locationIds) ? actor.membership.locationIds : null);
+  const allowedLocs = rawActorLocs
+    ? new Set(rawActorLocs.map(l => (typeof l === 'string' ? l : l?.id)).filter(Boolean))
+    : null;
   const targetLocId = resource?.locationId || locationId;
-  if (targetLocId && Array.isArray(actor.locations) && actor.locations.length > 0) {
-    const allowedLocs = new Set(actor.locations.map(l => (typeof l === 'string' ? l : l.id)));
+  if (targetLocId && allowedLocs !== null) {
     if (!allowedLocs.has(targetLocId)) {
       return deny('LOCATION_SCOPE_DENIED');
     }
   }
 
   const agencyPolicies = (Array.isArray(policies) ? policies : []).filter(p =>
-    (!p.agencyId || !actorAgencyId || p.agencyId === actorAgencyId) &&
+    p &&
+    p.agencyId === actorAgencyId &&
     isPolicyActive(p, nowMs) &&
     policyMatchesTarget(p, module, permission)
   );
 
   // 3. Explicit individual exclusion overrides broader grants
-  const excluded = agencyPolicies.find(p =>
-    (p.effect === 'deny' || p.subjectType === 'exclusion' || p.subject_type === 'exclusion') &&
-    (p.subjectId === actorUserId || p.subject_id === actorUserId)
-  );
+  const excluded = agencyPolicies.find(p => {
+    const isExcl = (p.effect === 'deny' || p.subjectType === 'exclusion' || p.subject_type === 'exclusion') &&
+      (p.subjectId === actorUserId || p.subject_id === actorUserId);
+    if (!isExcl) return false;
+    const exclLocs = p.locationIds || p.location_ids || [];
+    if (Array.isArray(exclLocs) && exclLocs.length > 0 && targetLocId) {
+      return exclLocs.includes(targetLocId);
+    }
+    return true;
+  });
   if (excluded) {
     return deny('EXPLICIT_USER_EXCLUSION', 'none', 'exclusion');
   }
 
   // 4. Determine effective permission & data scope
+  // Role grants operation permission; data scope defaults to 'own' even for owner/admin
+  // unless an explicit agency/location/team grant expands it.
   let hasRolePerm = checkActorPermission(actor, permission);
   let effectiveScope = 'none';
   let source = 'default_deny';
 
   if (hasRolePerm) {
-    if (roleSlug === 'owner' || roleSlug === 'admin' || actor.apiKey) {
+    if (actor.apiKey) {
       effectiveScope = 'agency';
-      source = 'role_admin';
+      source = 'api_key';
     } else if (roleSlug === 'location_manager' || roleSlug === 'operations_manager') {
       effectiveScope = 'location';
       source = 'role_location';
@@ -226,12 +303,19 @@ export function evaluateDataAccess({
     return deny('INSUFFICIENT_PERMISSION_OR_SCOPE', 'none', source);
   }
 
+  // Location-scoped access must never pass when actor locations or resource location are missing
+  if (effectiveScope === 'location') {
+    if (!allowedLocs || allowedLocs.size === 0 || !targetLocId || !allowedLocs.has(targetLocId)) {
+      return deny('LOCATION_SCOPE_DENIED', effectiveScope, source);
+    }
+  }
+
   // 5. Resource-level ownership / scope enforcement
   if (resource) {
     if (effectiveScope === 'agency' || effectiveScope === 'location') {
       return { allowed: true, decision: 'allow', reasonCode: 'ALLOWED_BY_SCOPE', effectiveScope, policyVersion: POLICY_VERSION, source };
     }
-    const ownerId = resource.ownerUserId || resource.owner_user_id || resource.createdBy || resource.created_by || null;
+    const ownerId = resource.ownerUserId || resource.owner_user_id || resource.ownerId || resource.owner_id || resource.createdBy || resource.created_by || null;
     const assignedId = resource.assignedTo || resource.assigned_to || null;
     const resTeamId = resource.teamId || resource.team_id || null;
 

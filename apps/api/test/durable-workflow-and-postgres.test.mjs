@@ -2001,7 +2001,7 @@ test('Durable Workflow Execution & PostgreSQL Relational Integrity', async (t) =
       });
       assert.equal(resA1.status, 200);
       const runsA1 = await resA1.json();
-      assert.equal(runsA1.length, 2, 'HTTP route must return 2 runs for Location A1');
+      assert.equal(runsA1.length, 2, `HTTP route must return 2 runs for Location A1: ${JSON.stringify({ runsA1, expectedIds: [execA1_1, execA1_2], locationA1, locationA2 })}`);
       const httpA1Ids = runsA1.map(r => r.id);
       assert.ok(httpA1Ids.includes(execA1_1));
       assert.ok(httpA1Ids.includes(execA1_2));

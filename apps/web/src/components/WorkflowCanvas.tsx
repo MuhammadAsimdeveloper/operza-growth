@@ -407,7 +407,7 @@ export function WorkflowCanvas({
             // Compute connection wire endpoints:
             // Condition nodes route the YES branch from the left quadrant (25%) and NO branch from right (75%)
             let startX = fromNode.x + fromNode.width / 2;
-            let startY = fromNode.y + fromNode.height;
+            const startY = fromNode.y + fromNode.height;
 
             if (conn.tone === 'green') {
               startX = fromNode.x + fromNode.width * 0.25;

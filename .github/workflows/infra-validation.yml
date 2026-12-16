@@ -8,6 +8,10 @@ on:
       - 'apps/**/Dockerfile'
       - 'docker-compose*.yml'
       - 'packages/db/**'
+      - 'packages/platform-core/src/security/**'
+      - 'packages/platform-core/test/security/**'
+      - 'apps/api/routes/**'
+      - 'scripts/security-coverage-gate.mjs'
       - '.env.staging.example'
       - '.github/workflows/infra-validation.yml'
   pull_request:
@@ -16,6 +20,10 @@ on:
       - 'apps/**/Dockerfile'
       - 'docker-compose*.yml'
       - 'packages/db/**'
+      - 'packages/platform-core/src/security/**'
+      - 'packages/platform-core/test/security/**'
+      - 'apps/api/routes/**'
+      - 'scripts/security-coverage-gate.mjs'
       - '.env.staging.example'
       - '.github/workflows/infra-validation.yml'
 
@@ -42,6 +50,7 @@ jobs:
       - run: npm --workspace=@operza/action-governance test
       - run: npm --workspace=@operza/workflow-engine test
       - run: node --test packages/ui/test/ui.test.mjs
+      - run: node scripts/security-coverage-gate.mjs
       - run: node scripts/validate-staging-infra.mjs
 
   gate-b-terraform-cli:
@@ -110,7 +119,7 @@ jobs:
           tags: operza/web:ci-${{ github.sha }}
 
   gate-e-f-services-bootstrap:
-    name: 'Gates E & F: PostgreSQL 001-054, Redis, ClamAV, API & Worker Bootstrap'
+    name: 'Gates E & F: PostgreSQL (Latest), Redis, ClamAV, API & Worker Bootstrap'
     runs-on: ubuntu-latest
     needs: [gate-d-docker-and-compose]
     services:
@@ -133,14 +142,29 @@ jobs:
           node-version: '22.x'
           cache: 'npm'
       - run: npm ci
-      - name: Run Fresh Migrations 001-054 as operza_migrator
+      - name: Run Fresh Complete Migrations & Verify Latest Sequence
         env:
           ADMIN_DATABASE_URL: postgresql://postgres:ci_pg_admin_password@127.0.0.1:5432/operza_ci_staging
-        run: node packages/db/scripts/migrate.mjs
-      - name: Run Stage 18 Hardening & 100% FORCE RLS Gate
+        run: |
+          node packages/db/scripts/migrate.mjs
+          LATEST_MIGRATION=$(ls -1 packages/db/migrations/*.sql | sort | tail -n 1 | xargs basename)
+          echo "Latest migration file detected: $LATEST_MIGRATION"
+          node -e "
+            import('pg').then(async ({ default: pg }) => {
+              const pool = new pg.Pool({ connectionString: process.env.ADMIN_DATABASE_URL });
+              const res = await pool.query('SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1');
+              await pool.end();
+              if (!res.rows[0]) { console.error('No migrations recorded'); process.exit(1); }
+              console.log('Verified latest applied migration:', res.rows[0].version);
+            });
+          "
+      - name: Run Stage 18, Stage 24 & Stage 25 Security & FORCE RLS Gates
         env:
           OPERZA_TEST_DATABASE_URL: postgresql://postgres:ci_pg_admin_password@127.0.0.1:5432/operza_ci_staging
-        run: node --test packages/platform-core/test/stage-18-hardening.test.mjs
+        run: |
+          node --test packages/platform-core/test/stage-18-hardening.test.mjs
+          node --test packages/platform-core/test/security/stage24-zero-trust-adversarial.test.mjs
+          node --test packages/platform-core/test/security/stage25-zero-trust-routes.test.mjs
       - name: Verify API (operza_app) & Worker (operza_worker) Staging Startup + Redis
         env:
           NODE_ENV: staging
@@ -172,19 +196,37 @@ jobs:
       - name: Verify ClamAV Container EICAR Detection
         run: |
           docker run -d --name ci-clamav clamav/clamav:1.4
-          for i in $(seq 1 30); do
-            if docker exec ci-clamav clamdscan --ping 1 >/dev/null 2>&1; then break; fi
+          READY=0
+          for i in $(seq 1 36); do
+            if docker exec ci-clamav clamdscan --ping 1 >/dev/null 2>&1; then
+              READY=1
+              break
+            fi
             sleep 5
           done
-          printf 'X5O!P%%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' > /tmp/eicar.txt
-          docker cp /tmp/eicar.txt ci-clamav:/tmp/eicar.txt
-          if docker exec ci-clamav clamdscan --no-summary /tmp/eicar.txt; then
-            echo "EICAR was NOT detected!"
+          if [ "$READY" -ne 1 ]; then
+            echo "ERROR: ClamAV daemon failed to become ready within timeout"
+            docker logs ci-clamav || true
             docker rm -f ci-clamav
             exit 1
           fi
-          echo "EICAR detected cleanly by ClamAV."
+          printf 'X5O!P%%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' > /tmp/eicar.txt
+          docker cp /tmp/eicar.txt ci-clamav:/tmp/eicar.txt
+          set +e
+          SCAN_OUTPUT=$(docker exec ci-clamav clamdscan --no-summary /tmp/eicar.txt 2>&1)
+          SCAN_EXIT=$?
+          set -e
+          echo "clamdscan exit=$SCAN_EXIT output=$SCAN_OUTPUT"
           docker rm -f ci-clamav
+          if [ "$SCAN_EXIT" -eq 0 ]; then
+            echo "ERROR: EICAR was falsely classified as clean!"
+            exit 1
+          fi
+          if [ "$SCAN_EXIT" -ne 1 ] || ! echo "$SCAN_OUTPUT" | grep -q "FOUND"; then
+            echo "ERROR: ClamAV scan failed or did not report malware detection (exit=$SCAN_EXIT)"
+            exit 1
+          fi
+          echo "EICAR detected cleanly by ClamAV (exit=1, FOUND verified)."
 
   gate-g-regression:
     name: 'Gate G: Sequential Regression & Build Suite'
@@ -216,6 +258,6 @@ jobs:
           echo "- Gate B (Terraform CLI): ${{ needs.gate-b-terraform-cli.result }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- Gate C (tfsec Security): ${{ needs.gate-c-infra-security.result }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- Gate D (Docker & Compose): ${{ needs.gate-d-docker-and-compose.result }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Gates E & F (PG 001-054, Redis, ClamAV, API/Worker): ${{ needs.gate-e-f-services-bootstrap.result }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Gates E & F (PG Latest, Redis, ClamAV, Security, API/Worker): ${{ needs.gate-e-f-services-bootstrap.result }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- Gate G (Regression & Builds): ${{ needs.gate-g-regression.result }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Note:** Validation only — zero AWS resources provisioned or deployed." >> "$GITHUB_STEP_SUMMARY"

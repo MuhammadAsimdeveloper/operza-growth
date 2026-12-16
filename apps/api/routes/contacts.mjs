@@ -14,14 +14,17 @@
 
 import { parseAndValidateCsvImport, exportContactsToCsv } from '../../../packages/platform-core/src/csv-transfer.mjs';
 import { createContactsRepository } from '../../../packages/db/lib/contacts-repository.mjs';
+import { createAgencyAccessPoliciesRepository, resolveActorPolicyContext } from '../../../packages/db/lib/agency-access-policies-repository.mjs';
 import { runInTenantTx } from '../../../packages/db/lib/tenant-tx.mjs';
 import {
+  bindActorToTenantContext,
   checkActorPermission,
   evaluateDataAccess,
   filterRecordsByAccessPolicy
 } from '../../../packages/platform-core/src/security/route-authz.mjs';
 
 const contactsRepo = createContactsRepository();
+const policiesRepo = createAgencyAccessPoliciesRepository();
 
 /**
  * Handles all contact-related HTTP requests.
@@ -64,6 +67,10 @@ export async function handleContactsRoutes(req, res, ctx) {
     locationId: activeLocation.id,
     actorId: actor?.user?.id || actor?.keyId || 'system'
   } : null;
+  const policyActor = bindActorToTenantContext(actor, {
+    agencyId: tenantCtx?.agencyId,
+    locationId: tenantCtx?.locationId
+  });
 
   // Helper to ensure tenant context is present
   function requireTenantContext() {
@@ -82,20 +89,28 @@ export async function handleContactsRoutes(req, res, ctx) {
     return true;
   }
 
-  function getPolicies() {
-    return (state?.accessPolicies || []).filter(p => p.agencyId === agency?.id);
+  async function loadPolicyContext() {
+    return resolveActorPolicyContext({
+      pgPool,
+      runInTenantTx,
+      state,
+      agencyId: agency?.id,
+      locationId: activeLocation?.id,
+      actorId: tenantCtx?.actorId,
+      module: 'crm'
+    });
   }
 
-  function checkRecordAccess(perm, resource) {
-    const decision = evaluateDataAccess({
-      actor,
+  function checkRecordAccess(perm, resource, policyCtx = { policies: [], teamIds: [] }) {
+    return evaluateDataAccess({
+      actor: policyActor,
       permission: perm,
       module: 'crm',
       resource,
-      policies: getPolicies(),
+      policies: policyCtx.policies,
+      teamIds: policyCtx.teamIds,
       locationId: activeLocation?.id
     });
-    return decision;
   }
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -111,22 +126,44 @@ export async function handleContactsRoutes(req, res, ctx) {
       return true;
     }
 
+    const policyCtx = await loadPolicyContext();
+    let authorizedIds = [];
     let updated = 0;
     if (pgPool) {
-      updated = await runInTenantTx(pgPool, tenantCtx, async (tx) => {
-        return contactsRepo.bulkTag(tx, { contactIds, tag });
+      const checkRes = await runInTenantTx(pgPool, tenantCtx, async (tx) => {
+        const targets = [];
+        for (const id of contactIds) {
+          const c = await contactsRepo.getById(tx, id);
+          if (c) targets.push(c);
+        }
+        const denied = targets.filter(c => !checkRecordAccess('contacts:write', c, policyCtx).allowed);
+        if (denied.length > 0) return { forbidden: true, count: 0 };
+        const allowedIds = targets.map(c => c.id);
+        const count = allowedIds.length > 0 ? await contactsRepo.bulkTag(tx, { contactIds: allowedIds, tag }) : 0;
+        return { forbidden: false, count };
       });
+      if (checkRes.forbidden) {
+        sendJson(res, 403, { error: 'Access denied to one or more selected contacts', code: 'OWNERSHIP_REQUIRED' });
+        return true;
+      }
+      updated = checkRes.count;
     } else {
       state.records.contacts = state.records.contacts || [];
+      const found = [];
       for (const id of contactIds) {
         const contact = state.records.contacts.find(
           c => c.id === id && c.agencyId === agency.id && c.locationId === activeLocation.id
         );
-        if (contact) {
-          contact.tags = Array.from(new Set([...(contact.tags || []), tag]));
-          contact.updatedAt = new Date().toISOString();
-          updated++;
-        }
+        if (contact) found.push(contact);
+      }
+      if (found.some(c => !checkRecordAccess('contacts:write', c, policyCtx).allowed)) {
+        sendJson(res, 403, { error: 'Access denied to one or more selected contacts', code: 'OWNERSHIP_REQUIRED' });
+        return true;
+      }
+      for (const contact of found) {
+        contact.tags = Array.from(new Set([...(contact.tags || []), tag]));
+        contact.updatedAt = new Date().toISOString();
+        updated++;
       }
       await saveState();
     }
@@ -213,7 +250,11 @@ export async function handleContactsRoutes(req, res, ctx) {
     if (pgPool && toImportRows.length > 0) {
       await runInTenantTx(pgPool, tenantCtx, async (tx) => {
         for (const item of toImportRows) {
-          const contact = await contactsRepo.create(tx, item);
+          const contact = await contactsRepo.create(tx, {
+            ...item,
+            ownerUserId: tenantCtx.actorId,
+            createdBy: tenantCtx.actorId
+          });
           imported.push(contact);
         }
       });
@@ -225,6 +266,8 @@ export async function handleContactsRoutes(req, res, ctx) {
           id: randomUUID(),
           agencyId: agency.id,
           locationId: activeLocation.id,
+          ownerUserId: tenantCtx.actorId,
+          createdBy: tenantCtx.actorId,
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString()
         };
@@ -251,26 +294,20 @@ export async function handleContactsRoutes(req, res, ctx) {
   if ((method === 'GET' || method === 'POST') && pathname === '/api/crm/contacts/export-csv') {
     if (!requireTenantContext()) return true;
     if (!requirePerm('contacts:read')) return true;
+    const policyCtx = await loadPolicyContext();
+    const filterFn = rec => checkRecordAccess('contacts:read', rec, policyCtx).allowed;
     let tenantContacts = [];
     if (pgPool) {
       const listRes = await runInTenantTx(pgPool, tenantCtx, async (tx) => {
-        return contactsRepo.list(tx, { limit: 10000 });
+        return contactsRepo.list(tx, { limit: 1000, maxLimit: 1000, filterFn });
       });
       tenantContacts = listRes.data;
     } else {
       state.records.contacts = state.records.contacts || [];
       tenantContacts = state.records.contacts.filter(
         c => c.agencyId === agency.id && c.locationId === activeLocation.id
-      );
+      ).filter(filterFn).slice(0, 1000);
     }
-    tenantContacts = filterRecordsByAccessPolicy({
-      actor,
-      permission: 'contacts:read',
-      module: 'crm',
-      records: tenantContacts,
-      policies: getPolicies(),
-      locationId: activeLocation?.id
-    });
 
     const csvOutput = exportContactsToCsv({ contacts: tenantContacts });
     res.writeHead(200, {
@@ -294,9 +331,48 @@ export async function handleContactsRoutes(req, res, ctx) {
       return true;
     }
 
+    const policyCtx = await loadPolicyContext();
+
     if (pgPool) {
       try {
         const mergeResult = await runInTenantTx(pgPool, tenantCtx, async (tx) => {
+          const primary = await contactsRepo.getById(tx, primaryId);
+          if (!primary) {
+            const err = new Error('Primary contact not found');
+            err.code = 'CONTACT_NOT_FOUND';
+            throw err;
+          }
+          if (!checkRecordAccess('contacts:write', primary, policyCtx).allowed) {
+            const err = new Error('Access denied to primary contact');
+            err.code = 'ACCESS_DENIED';
+            throw err;
+          }
+          for (const mergeId of mergeIds) {
+            if (mergeId === primaryId) continue;
+            const sec = await contactsRepo.getById(tx, mergeId);
+            if (!sec) {
+              const err = new Error(`Secondary contact ${mergeId} not found`);
+              err.code = 'SECONDARY_CONTACT_NOT_FOUND';
+              throw err;
+            }
+            if (!checkRecordAccess('contacts:write', sec, policyCtx).allowed) {
+              const err = new Error('Access denied to secondary contact');
+              err.code = 'ACCESS_DENIED';
+              throw err;
+            }
+            const oppRes = await tx.query('SELECT * FROM opportunities WHERE agency_id = $1 AND location_id = $2 AND contact_id = $3', [agency.id, activeLocation.id, mergeId]);
+            if ((oppRes.rows || []).some(o => !evaluateDataAccess({ actor: policyActor, permission: 'opportunities:write', module: 'crm', resource: { ...o, agencyId: o.agency_id, locationId: o.location_id, ownerUserId: o.owner_id }, policies: policyCtx.policies, teamIds: policyCtx.teamIds, locationId: activeLocation.id }).allowed)) {
+              const err = new Error('Access denied to linked opportunity on secondary contact');
+              err.code = 'ACCESS_DENIED';
+              throw err;
+            }
+            const taskRes = await tx.query('SELECT * FROM tasks WHERE agency_id = $1 AND location_id = $2 AND contact_id = $3', [agency.id, activeLocation.id, mergeId]);
+            if ((taskRes.rows || []).some(t => !evaluateDataAccess({ actor: policyActor, permission: 'tasks:write', module: 'crm', resource: { ...t, agencyId: t.agency_id, locationId: t.location_id, ownerUserId: t.owner_user_id, assignedTo: t.assigned_to, teamId: t.team_id }, policies: policyCtx.policies, teamIds: policyCtx.teamIds, locationId: activeLocation.id }).allowed)) {
+              const err = new Error('Access denied to linked task on secondary contact');
+              err.code = 'ACCESS_DENIED';
+              throw err;
+            }
+          }
           return contactsRepo.merge(tx, { primaryId, mergeIds });
         });
         auditLog('crm.contacts.merge', actor, { primaryId, mergedIds: mergeResult.mergedIds });
@@ -308,6 +384,10 @@ export async function handleContactsRoutes(req, res, ctx) {
         });
         return true;
       } catch (err) {
+        if (err.code === 'ACCESS_DENIED') {
+          sendJson(res, 403, { error: err.message, code: 'OWNERSHIP_REQUIRED' });
+          return true;
+        }
         if (err.code === 'CONTACT_NOT_FOUND') {
           sendJson(res, 404, { error: 'Primary contact not found' });
           return true;
@@ -325,6 +405,28 @@ export async function handleContactsRoutes(req, res, ctx) {
       if (!primary) {
         sendJson(res, 404, { error: 'Primary contact not found' });
         return true;
+      }
+      if (!checkRecordAccess('contacts:write', primary, policyCtx).allowed) {
+        sendJson(res, 403, { error: 'Access denied to primary contact', code: 'OWNERSHIP_REQUIRED' });
+        return true;
+      }
+      for (const mergeId of mergeIds) {
+        if (mergeId === primaryId) continue;
+        const sec = contacts.find(c => c.id === mergeId && c.agencyId === agency.id && c.locationId === activeLocation.id);
+        if (sec && !checkRecordAccess('contacts:write', sec, policyCtx).allowed) {
+          sendJson(res, 403, { error: 'Access denied to secondary contact', code: 'OWNERSHIP_REQUIRED' });
+          return true;
+        }
+        const linkedOpps = (state.records.opportunities || []).filter(o => o.contactId === mergeId && o.agencyId === agency.id);
+        if (linkedOpps.some(o => !evaluateDataAccess({ actor: policyActor, permission: 'opportunities:write', module: 'crm', resource: o, policies: policyCtx.policies, teamIds: policyCtx.teamIds, locationId: activeLocation.id }).allowed)) {
+          sendJson(res, 403, { error: 'Access denied to linked opportunity on secondary contact', code: 'OWNERSHIP_REQUIRED' });
+          return true;
+        }
+        const linkedTasks = (state.records.tasks || []).filter(t => t.contactId === mergeId && t.agencyId === agency.id);
+        if (linkedTasks.some(t => !evaluateDataAccess({ actor: policyActor, permission: 'tasks:write', module: 'crm', resource: t, policies: policyCtx.policies, teamIds: policyCtx.teamIds, locationId: activeLocation.id }).allowed)) {
+          sendJson(res, 403, { error: 'Access denied to linked task on secondary contact', code: 'OWNERSHIP_REQUIRED' });
+          return true;
+        }
       }
 
       const merged = [];
@@ -369,9 +471,21 @@ export async function handleContactsRoutes(req, res, ctx) {
   const timelineMatch = pathname.match(/^\/api\/crm\/contacts\/([a-zA-Z0-9_-]+)\/timeline$/);
   if (method === 'GET' && timelineMatch) {
     if (!requireTenantContext()) return true;
+    if (!requirePerm('contacts:read')) return true;
     const contactId = timelineMatch[1];
+    const policyCtx = await loadPolicyContext();
 
     if (pgPool) {
+      const contact = await runInTenantTx(pgPool, tenantCtx, async (tx) => contactsRepo.getById(tx, contactId));
+      if (!contact) {
+        sendJson(res, 404, { error: 'Contact not found' });
+        return true;
+      }
+      const access = checkRecordAccess('contacts:read', contact, policyCtx);
+      if (!access.allowed) {
+        sendJson(res, 403, { error: 'Access denied to this contact timeline', code: access.reasonCode });
+        return true;
+      }
       const timelineData = await runInTenantTx(pgPool, tenantCtx, async (tx) => {
         return contactsRepo.getTimeline(tx, contactId);
       });
@@ -387,6 +501,11 @@ export async function handleContactsRoutes(req, res, ctx) {
       );
       if (!contact) {
         sendJson(res, 404, { error: 'Contact not found' });
+        return true;
+      }
+      const access = checkRecordAccess('contacts:read', contact, policyCtx);
+      if (!access.allowed) {
+        sendJson(res, 403, { error: 'Access denied to this contact timeline', code: access.reasonCode });
         return true;
       }
 
@@ -430,14 +549,20 @@ export async function handleContactsRoutes(req, res, ctx) {
   // ─────────────────────────────────────────────────────────────────────────
   if (method === 'PUT' && pathname.startsWith('/api/crm/contacts/') && pathname.endsWith('/portal-access')) {
     if (!requireTenantContext()) return true;
+    if (!requirePerm('contacts:write')) return true;
     const contactId = pathname.replace('/api/crm/contacts/', '').replace('/portal-access', '').trim();
     const body = await readBody(req);
     const granted = body.portalAccess !== undefined ? Boolean(body.portalAccess) : true;
+    const policyCtx = await loadPolicyContext();
 
     if (pgPool) {
+      const existing = await runInTenantTx(pgPool, tenantCtx, async (tx) => contactsRepo.getById(tx, contactId));
+      if (!existing) return sendJson(res, 404, { error: 'Contact not found' });
+      const access = checkRecordAccess('contacts:write', existing, policyCtx);
+      if (!access.allowed) {
+        return sendJson(res, 403, { error: 'Access denied to update portal access', code: access.reasonCode });
+      }
       const updated = await runInTenantTx(pgPool, tenantCtx, async (tx) => {
-        const contact = await contactsRepo.getById(tx, contactId);
-        if (!contact) return null;
         return contactsRepo.update(tx, contactId, { portalAccess: granted });
       });
 
@@ -454,6 +579,10 @@ export async function handleContactsRoutes(req, res, ctx) {
       if (!contact) {
         return sendJson(res, 404, { error: 'Contact not found' });
       }
+      const access = checkRecordAccess('contacts:write', contact, policyCtx);
+      if (!access.allowed) {
+        return sendJson(res, 403, { error: 'Access denied to update portal access', code: access.reasonCode });
+      }
 
       contact.portalAccess = granted;
       await saveState();
@@ -469,6 +598,8 @@ export async function handleContactsRoutes(req, res, ctx) {
   if (method === 'GET' && pathname === '/api/crm/contacts') {
     if (!requireTenantContext()) return true;
     if (!requirePerm('contacts:read')) return true;
+    const policyCtx = await loadPolicyContext();
+    const filterFn = rec => checkRecordAccess('contacts:read', rec, policyCtx).allowed;
     let result = null;
 
     if (pgPool) {
@@ -480,14 +611,15 @@ export async function handleContactsRoutes(req, res, ctx) {
           sort: queryUrl.searchParams.get('sort') || 'createdAt',
           order: queryUrl.searchParams.get('order') || 'desc',
           page: queryUrl.searchParams.get('page'),
-          limit: queryUrl.searchParams.get('limit')
+          limit: queryUrl.searchParams.get('limit'),
+          filterFn
         });
       });
     } else {
       state.records.contacts = state.records.contacts || [];
       let filtered = state.records.contacts.filter(
         r => r.agencyId === agency.id && (!r.locationId || !activeLocation || r.locationId === activeLocation.id)
-      );
+      ).filter(filterFn);
 
       const search = queryUrl.searchParams.get('search') || queryUrl.searchParams.get('q');
       if (search) {
@@ -533,18 +665,10 @@ export async function handleContactsRoutes(req, res, ctx) {
       };
     }
 
-    const scopedData = filterRecordsByAccessPolicy({
-      actor,
-      permission: 'contacts:read',
-      module: 'crm',
-      records: result.data,
-      policies: getPolicies(),
-      locationId: activeLocation?.id
-    });
     return sendJson(res, 200, {
-      data: scopedData,
-      pagination: { ...result.pagination, total: scopedData.length },
-      length: scopedData.length
+      data: result.data,
+      pagination: result.pagination,
+      length: result.data.length
     });
   }
 
@@ -572,7 +696,8 @@ export async function handleContactsRoutes(req, res, ctx) {
     if (!contact) {
       return sendJson(res, 404, { error: 'Record not found' });
     }
-    const access = checkRecordAccess('contacts:read', contact);
+    const policyCtx = await loadPolicyContext();
+    const access = checkRecordAccess('contacts:read', contact, policyCtx);
     if (!access.allowed) {
       return sendJson(res, 403, { error: 'Access denied to this contact record', code: access.reasonCode });
     }
@@ -599,7 +724,8 @@ export async function handleContactsRoutes(req, res, ctx) {
     delete body.agencyId;
     delete body.locationId;
     delete body.createdBy;
-    const scopeCheck = evaluateDataAccess({ actor, permission: 'contacts:create', module: 'crm', policies: getPolicies(), locationId: activeLocation?.id });
+    const policyCtx = await loadPolicyContext();
+    const scopeCheck = evaluateDataAccess({ actor: policyActor, permission: 'contacts:create', module: 'crm', policies: policyCtx.policies, teamIds: policyCtx.teamIds, locationId: activeLocation?.id });
     if (scopeCheck.effectiveScope !== 'agency') {
       delete body.ownerUserId;
     }
@@ -677,7 +803,8 @@ export async function handleContactsRoutes(req, res, ctx) {
     delete body.locationId;
     delete body.createdAt;
     delete body.createdBy;
-    const putScope = evaluateDataAccess({ actor, permission: 'contacts:write', module: 'crm', policies: getPolicies(), locationId: activeLocation?.id });
+    const policyCtx = await loadPolicyContext();
+    const putScope = evaluateDataAccess({ actor: policyActor, permission: 'contacts:write', module: 'crm', policies: policyCtx.policies, teamIds: policyCtx.teamIds, locationId: activeLocation?.id });
     if (putScope.effectiveScope !== 'agency') {
       delete body.ownerUserId;
     }
@@ -692,7 +819,7 @@ export async function handleContactsRoutes(req, res, ctx) {
       if (!previousRecord) {
         return sendJson(res, 404, { error: 'Record not found' });
       }
-      const access = checkRecordAccess('contacts:write', previousRecord);
+      const access = checkRecordAccess('contacts:write', previousRecord, policyCtx);
       if (!access.allowed) {
         return sendJson(res, 403, { error: 'Access denied to update this contact', code: access.reasonCode });
       }
@@ -708,7 +835,7 @@ export async function handleContactsRoutes(req, res, ctx) {
       if (index === -1) {
         return sendJson(res, 404, { error: 'Record not found' });
       }
-      const access = checkRecordAccess('contacts:write', state.records.contacts[index]);
+      const access = checkRecordAccess('contacts:write', state.records.contacts[index], policyCtx);
       if (!access.allowed) {
         return sendJson(res, 403, { error: 'Access denied to update this contact', code: access.reasonCode });
       }
@@ -769,12 +896,13 @@ export async function handleContactsRoutes(req, res, ctx) {
     if (!requireTenantContext()) return true;
     if (!requirePerm('contacts:archive')) return true;
     const contactId = singleContactMatch[1];
+    const policyCtx = await loadPolicyContext();
     let deleted = null;
 
     if (pgPool) {
       const existing = await runInTenantTx(pgPool, tenantCtx, async (tx) => contactsRepo.getById(tx, contactId));
       if (!existing) return sendJson(res, 404, { error: 'Record not found' });
-      const access = checkRecordAccess('contacts:archive', existing);
+      const access = checkRecordAccess('contacts:archive', existing, policyCtx);
       if (!access.allowed) return sendJson(res, 403, { error: 'Access denied to delete this contact', code: access.reasonCode });
       deleted = await runInTenantTx(pgPool, tenantCtx, async (tx) => {
         await contactsRepo.delete(tx, contactId);
@@ -786,7 +914,7 @@ export async function handleContactsRoutes(req, res, ctx) {
         r => r.id === contactId && r.agencyId === agency.id && (!r.locationId || !activeLocation || r.locationId === activeLocation.id)
       );
       if (index >= 0) {
-        const access = checkRecordAccess('contacts:archive', state.records.contacts[index]);
+        const access = checkRecordAccess('contacts:archive', state.records.contacts[index], policyCtx);
         if (!access.allowed) return sendJson(res, 403, { error: 'Access denied to delete this contact', code: access.reasonCode });
         deleted = state.records.contacts.splice(index, 1)[0];
         await saveState();

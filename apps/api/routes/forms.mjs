@@ -6,10 +6,14 @@
 
 import { runInTenantTx } from '../../../packages/db/lib/tenant-tx.mjs';
 import { createFormsRepository } from '../../../packages/db/lib/forms-repository.mjs';
+import { createContactsRepository } from '../../../packages/db/lib/contacts-repository.mjs';
+import { createOpportunitiesRepository } from '../../../packages/db/lib/opportunities-repository.mjs';
 
 import { checkActorPermission } from '../../../packages/platform-core/src/security/route-authz.mjs';
 
 const formsRepo = createFormsRepository();
+const contactsRepo = createContactsRepository();
+const opportunitiesRepo = createOpportunitiesRepository();
 
 function checkScope(actor, requiredScope, alternativeScopes = []) {
   return checkActorPermission(actor, requiredScope, alternativeScopes);
@@ -132,6 +136,12 @@ export async function handleFormsRoutes(req, res, ctx) {
     firstName = firstName || 'Website';
     lastName = lastName || 'Lead';
 
+    // Public submissions need an accountable owner so default own-scope CRM
+    // access can surface the lead to the agency owner without widening access.
+    const formOwnerUserId = form.ownerUserId || form.assignedTo ||
+      state.memberships?.find(m => m.agencyId === formAgencyId && m.status === 'active' && m.role === 'owner')?.userId ||
+      null;
+
     state.records.contacts = state.records.contacts || [];
     let contact = email ? state.records.contacts.find(c => c.email === email && c.agencyId === formAgencyId) : null;
     let contactId = contact?.id;
@@ -146,6 +156,8 @@ export async function handleFormsRoutes(req, res, ctx) {
         source: `Form: ${form.name}`,
         tags: ['web-lead', form.name],
         status: 'lead',
+        ownerUserId: formOwnerUserId,
+        createdBy: formOwnerUserId,
         customValues: answers,
         createdAt: new Date().toISOString()
       };
@@ -157,12 +169,77 @@ export async function handleFormsRoutes(req, res, ctx) {
       if (!contact.tags.includes(form.name)) contact.tags.push(form.name);
       contact.customValues = { ...(contact.customValues || {}), ...answers };
       contact.updatedAt = new Date().toISOString();
+      contact.ownerUserId ||= formOwnerUserId;
+      contact.createdBy ||= formOwnerUserId;
       broadcast?.('crm.contact.updated', { id: contactId, firstName: contact.firstName, lastName: contact.lastName });
+    }
+
+    const submissionId = randomUUID();
+    const oppId = randomUUID();
+
+    if (pgPool) {
+      await runInTenantTx(pgPool, {
+        agencyId: formAgencyId,
+        locationId: formLocationId,
+        actorId: 'public-form'
+      }, async (tx) => {
+        // Published forms may originate from the JSON development store. Ensure
+        // the tenant-scoped form row exists before recording its submission.
+        const persistedForm = await formsRepo.getForm(tx, {
+          agencyId: formAgencyId,
+          locationId: formLocationId,
+          id: form.id
+        });
+        if (!persistedForm) {
+          await formsRepo.createForm(tx, {
+            ...form,
+            id: form.id,
+            agencyId: formAgencyId,
+            locationId: formLocationId,
+            published: true,
+            status: 'published'
+          });
+        }
+
+        let persistedContact = null;
+        if (email) {
+          const matches = await contactsRepo.list(tx, { search: email, limit: 200 });
+          persistedContact = matches.data.find(c => String(c.email || '').toLowerCase() === String(email).toLowerCase()) || null;
+        }
+        if (!persistedContact) {
+          persistedContact = await contactsRepo.create(tx, contact);
+        }
+        contactId = persistedContact.id;
+        contact.id = contactId;
+        contact.agencyId = formAgencyId;
+        contact.locationId = formLocationId;
+
+        await formsRepo.recordSubmission(tx, {
+          id: submissionId,
+          agencyId: formAgencyId,
+          locationId: formLocationId,
+          formId: form.id,
+          contactId,
+          answers,
+          metadata: { source: body.source || 'web_form', submittedBy: 'public' }
+        });
+
+        await opportunitiesRepo.create(tx, {
+          id: oppId,
+          name: `${firstName} ${lastName} - ${form.name}`,
+          pipelineId: 'Lead Pipeline',
+          stageId: 'New Inbound Lead',
+          contactId,
+          ownerId: formOwnerUserId,
+          value: 1000,
+          status: 'open',
+          source: form.name
+        });
+      });
     }
 
     form.submissions = (form.submissions || 0) + 1;
     state.records.formSubmissions = state.records.formSubmissions || [];
-    const submissionId = randomUUID();
     const submission = {
       id: submissionId,
       agencyId: formAgencyId,
@@ -182,7 +259,6 @@ export async function handleFormsRoutes(req, res, ctx) {
     };
     state.records.formSubmissions.push(submission);
 
-    const oppId = randomUUID();
     const opportunity = {
       id: oppId,
       agencyId: formAgencyId,
@@ -193,6 +269,7 @@ export async function handleFormsRoutes(req, res, ctx) {
       stage: 'New Inbound Lead',
       value: 1000,
       status: 'open',
+      ownerId: formOwnerUserId,
       source: form.name,
       createdAt: new Date().toISOString()
     };

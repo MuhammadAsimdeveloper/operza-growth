@@ -13,8 +13,10 @@
 
 import { randomUUID } from 'node:crypto';
 import { createOpportunitiesRepository } from '../../../packages/db/lib/opportunities-repository.mjs';
+import { resolveActorPolicyContext } from '../../../packages/db/lib/agency-access-policies-repository.mjs';
 import { runInTenantTx } from '../../../packages/db/lib/tenant-tx.mjs';
 import {
+  bindActorToTenantContext,
   checkActorPermission,
   evaluateDataAccess,
   filterRecordsByAccessPolicy
@@ -60,6 +62,10 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
     locationId: activeLocation.id,
     actorId: actor?.user?.id || actor?.keyId || 'system'
   } : null;
+  const policyActor = bindActorToTenantContext(actor, {
+    agencyId: tenantCtx?.agencyId,
+    locationId: tenantCtx?.locationId
+  });
 
   function requireTenantContext() {
     if (!tenantCtx || !tenantCtx.agencyId || !tenantCtx.locationId) {
@@ -77,17 +83,30 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
     return true;
   }
 
-  function getPolicies() {
-    return (state?.accessPolicies || []).filter(p => p.agencyId === agency?.id);
+  let _cachedPolicyCtx = null;
+  async function getPolicyContext() {
+    if (_cachedPolicyCtx) return _cachedPolicyCtx;
+    _cachedPolicyCtx = await resolveActorPolicyContext({
+      pgPool,
+      runInTenantTx,
+      state,
+      agencyId: agency?.id,
+      locationId: activeLocation?.id,
+      actorId: tenantCtx?.actorId,
+      module: 'crm'
+    });
+    return _cachedPolicyCtx;
   }
 
-  function checkOppAccess(perm, resource) {
+  async function checkOppAccess(perm, resource) {
+    const policyCtx = await getPolicyContext();
     return evaluateDataAccess({
-      actor,
+      actor: policyActor,
       permission: perm,
       module: 'crm',
       resource,
-      policies: getPolicies(),
+      policies: policyCtx.policies,
+      teamIds: policyCtx.teamIds,
       locationId: activeLocation?.id
     });
   }
@@ -114,8 +133,9 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
         const listRes = await runInTenantTx(pgPool, tenantCtx, async (tx) => {
           return opportunitiesRepo.list(tx, { pipelineId, limit: 1000 });
         });
+        const policyCtx = await getPolicyContext();
         const scoped = filterRecordsByAccessPolicy({
-          actor, permission: 'opportunities:read', module: 'crm', records: listRes.opportunities, policies: getPolicies(), locationId: activeLocation?.id
+          actor: policyActor, permission: 'opportunities:read', module: 'crm', records: listRes.opportunities, policies: policyCtx.policies, teamIds: policyCtx.teamIds, locationId: activeLocation?.id
         });
         const groups = {};
         for (const opp of scoped) {
@@ -135,15 +155,17 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
     }
 
     // In-memory zero-config fallback
+    const policyCtx = await getPolicyContext();
     state.records.opportunities = state.records.opportunities || [];
     const filtered = filterRecordsByAccessPolicy({
-      actor,
+      actor: policyActor,
       permission: 'opportunities:read',
       module: 'crm',
       records: state.records.opportunities.filter(
         o => o.agencyId === agency.id && o.locationId === activeLocation.id && (!pipelineId || o.pipelineId === pipelineId || o.pipeline === pipelineId)
       ),
-      policies: getPolicies(),
+      policies: policyCtx.policies,
+      teamIds: policyCtx.teamIds,
       locationId: activeLocation?.id
     });
 
@@ -184,8 +206,8 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
       try {
         const result = await runInTenantTx(pgPool, tenantCtx, async (tx) => {
           return opportunitiesRepo.list(tx, {
-            page,
-            limit,
+            page: 1,
+            limit: 1000,
             search,
             pipelineId,
             stageId,
@@ -196,16 +218,20 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
           });
         });
 
+        const policyCtx = await getPolicyContext();
         const scopedOpps = filterRecordsByAccessPolicy({
-          actor, permission: 'opportunities:read', module: 'crm', records: result.opportunities, policies: getPolicies(), locationId: activeLocation?.id
+          actor: policyActor, permission: 'opportunities:read', module: 'crm', records: result.opportunities, policies: policyCtx.policies, teamIds: policyCtx.teamIds, locationId: activeLocation?.id
         });
-        const totalPages = Math.ceil(scopedOpps.length / limit);
+        const total = scopedOpps.length;
+        const startIdx = (page - 1) * limit;
+        const pageData = scopedOpps.slice(startIdx, startIdx + limit);
+        const totalPages = Math.ceil(total / limit);
         sendJson(res, 200, {
-          data: scopedOpps,
+          data: pageData,
           pagination: {
             page,
             limit,
-            total: scopedOpps.length,
+            total,
             totalPages,
             hasMore: page < totalPages
           }
@@ -218,15 +244,17 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
     }
 
     // In-memory zero-config fallback
+    const policyCtx = await getPolicyContext();
     state.records.opportunities = state.records.opportunities || [];
     let list = filterRecordsByAccessPolicy({
-      actor,
+      actor: policyActor,
       permission: 'opportunities:read',
       module: 'crm',
       records: state.records.opportunities.filter(
         r => r.agencyId === agency.id && (!r.locationId || !activeLocation || r.locationId === activeLocation.id)
       ),
-      policies: getPolicies(),
+      policies: policyCtx.policies,
+      teamIds: policyCtx.teamIds,
       locationId: activeLocation?.id
     });
 
@@ -285,7 +313,7 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
           sendJson(res, 404, { error: 'Opportunity not found' });
           return true;
         }
-        const access = checkOppAccess('opportunities:read', opp);
+        const access = await checkOppAccess('opportunities:read', opp);
         if (!access.allowed) {
           sendJson(res, 403, { error: 'Access denied to this opportunity', code: access.reasonCode });
           return true;
@@ -307,7 +335,7 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
       sendJson(res, 404, { error: 'Opportunity not found' });
       return true;
     }
-    const access = checkOppAccess('opportunities:read', opp);
+    const access = await checkOppAccess('opportunities:read', opp);
     if (!access.allowed) {
       sendJson(res, 403, { error: 'Access denied to this opportunity', code: access.reasonCode });
       return true;
@@ -331,17 +359,35 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
     delete body.agency_id;
     delete body.location_id;
     delete body.createdBy;
-    const scopeCheck = evaluateDataAccess({ actor, permission: 'opportunities:write', module: 'crm', policies: getPolicies(), locationId: activeLocation?.id });
+    const policyCtx = await getPolicyContext();
+    const scopeCheck = evaluateDataAccess({ actor: policyActor, permission: 'opportunities:write', module: 'crm', policies: policyCtx.policies, teamIds: policyCtx.teamIds, locationId: activeLocation?.id });
     if (scopeCheck.effectiveScope !== 'agency') {
       delete body.ownerUserId;
+      delete body.ownerId;
+      delete body.owner_id;
     }
-    if (body.contactId && !pgPool) {
-      const parentContact = (state.records?.contacts || []).find(c => c.id === body.contactId && c.agencyId === agency.id);
-      if (parentContact) {
-        const parentAccess = checkOppAccess('contacts:read', parentContact);
-        if (!parentAccess.allowed) {
-          sendJson(res, 403, { error: 'Access denied to referenced contact', code: parentAccess.reasonCode });
-          return true;
+    if (body.contactId) {
+      if (pgPool) {
+        const contactRes = await runInTenantTx(pgPool, tenantCtx, tx =>
+          tx.query(`SELECT id, agency_id, location_id, body FROM location_records WHERE agency_id = $1 AND location_id = $2 AND id = $3 AND collection = 'contacts'`, [agency.id, activeLocation.id, body.contactId])
+        );
+        const row = contactRes.rows?.[0];
+        if (row) {
+          const parsedBody = typeof row.body === 'string' ? JSON.parse(row.body) : (row.body || {});
+          const parentAccess = await checkOppAccess('contacts:read', { ...parsedBody, id: row.id, agencyId: row.agency_id, locationId: row.location_id });
+          if (!parentAccess.allowed) {
+            sendJson(res, 403, { error: 'Access denied to referenced contact', code: parentAccess.reasonCode });
+            return true;
+          }
+        }
+      } else {
+        const parentContact = (state.records?.contacts || []).find(c => c.id === body.contactId && c.agencyId === agency.id);
+        if (parentContact) {
+          const parentAccess = await checkOppAccess('contacts:read', parentContact);
+          if (!parentAccess.allowed) {
+            sendJson(res, 403, { error: 'Access denied to referenced contact', code: parentAccess.reasonCode });
+            return true;
+          }
         }
       }
     }
@@ -462,9 +508,12 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
     delete body.agency_id;
     delete body.location_id;
     delete body.createdBy;
-    const putScope = evaluateDataAccess({ actor, permission: 'opportunities:write', module: 'crm', policies: getPolicies(), locationId: activeLocation?.id });
+    const policyCtx = await getPolicyContext();
+    const putScope = evaluateDataAccess({ actor: policyActor, permission: 'opportunities:write', module: 'crm', policies: policyCtx.policies, teamIds: policyCtx.teamIds, locationId: activeLocation?.id });
     if (putScope.effectiveScope !== 'agency') {
       delete body.ownerUserId;
+      delete body.ownerId;
+      delete body.owner_id;
     }
 
     if (body.stage && !body.stageId) {
@@ -482,7 +531,7 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
           sendJson(res, 404, { error: 'Opportunity not found' });
           return true;
         }
-        const access = checkOppAccess('opportunities:write', existing);
+        const access = await checkOppAccess('opportunities:write', existing);
         if (!access.allowed) {
           sendJson(res, 403, { error: 'Access denied to update this opportunity', code: access.reasonCode });
           return true;
@@ -537,7 +586,7 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
       sendJson(res, 404, { error: 'Opportunity not found' });
       return true;
     }
-    const access = checkOppAccess('opportunities:write', state.records.opportunities[index]);
+    const access = await checkOppAccess('opportunities:write', state.records.opportunities[index]);
     if (!access.allowed) {
       sendJson(res, 403, { error: 'Access denied to update this opportunity', code: access.reasonCode });
       return true;
@@ -599,7 +648,7 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
           sendJson(res, 404, { error: 'Opportunity not found' });
           return true;
         }
-        const access = checkOppAccess('opportunities:write', existing);
+        const access = await checkOppAccess('opportunities:write', existing);
         if (!access.allowed) {
           sendJson(res, 403, { error: 'Access denied to delete this opportunity', code: access.reasonCode });
           return true;
@@ -631,7 +680,7 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
       sendJson(res, 404, { error: 'Opportunity not found' });
       return true;
     }
-    const access = checkOppAccess('opportunities:write', state.records.opportunities[index]);
+    const access = await checkOppAccess('opportunities:write', state.records.opportunities[index]);
     if (!access.allowed) {
       sendJson(res, 403, { error: 'Access denied to update this opportunity', code: access.reasonCode });
       return true;

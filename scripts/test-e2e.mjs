@@ -9,10 +9,9 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
-// Ensure clean test store for deterministic execution
-try {
-  rmSync(path.join(root, 'apps/api/data/test_store.json'), { force: true });
-} catch {}
+// Isolate test state so this suite never overwrites a developer's ignored data.
+const e2eStoreName = `test_store_e2e_${process.pid}_${Date.now()}.json`;
+const e2eStorePath = path.join(root, 'apps/api/data', e2eStoreName);
 
 console.log('=====================================================');
 console.log('🧪 Starting Operza End-to-End System Verification');
@@ -27,13 +26,16 @@ const api = spawn('node', ['apps/api/server.mjs'], {
     ...process.env,
     PORT: '4005',
     NODE_ENV: 'test',
-    DATA_FILE: './data/test_store.json',
+    DATA_FILE: `./data/${e2eStoreName}`,
     OPERZA_ADMIN_KEY: E2E_ADMIN_KEY
   }
 });
 
 api.stdout.on('data', (d) => process.stdout.write(d));
 api.stderr.on('data', (d) => process.stderr.write(d));
+api.on('exit', () => {
+  try { rmSync(e2eStorePath, { force: true }); } catch {}
+});
 
 let sessionCookie = '';
 let csrfToken = '';
@@ -580,7 +582,7 @@ async function runTests() {
     // Verify opportunity created in Lead Pipeline
     const oppsVerify = await request('/api/crm/opportunities?search=Elena');
     const elenaOpp = oppsVerify.data.data?.[0];
-    if (!elenaOpp || elenaOpp.stage !== 'New Inbound Lead') {
+    if (!elenaOpp || (elenaOpp.stageId || elenaOpp.stage) !== 'New Inbound Lead') {
       throw new Error(`Form lead opportunity verification failed: ${JSON.stringify(oppsVerify.data)}`);
     }
     console.log(`Verified Deal Opportunity: ID=${elenaOpp.id}, Stage="${elenaOpp.stage}", Value=$${elenaOpp.value}`);
