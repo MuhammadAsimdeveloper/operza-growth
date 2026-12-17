@@ -424,7 +424,7 @@ export async function handleSupport2Routes({ req, res, pathname, method, ctx }) 
       preferredProvider: 'openai',
       preferredModel: 'gpt-4o-mini'
     }) || null;
-    const hasLiveProvider = Boolean(selectedModel && process.env.OPENAI_API_KEY);
+    const hasLiveProvider = Boolean(selectedModel && typeof aiProviderGateway?.complete === 'function');
     const aiAdapter = hasLiveProvider ? async ({ model, context }) => {
       const completion = await aiProviderGateway.complete({
         providerId: 'openai',
