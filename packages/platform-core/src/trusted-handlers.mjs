@@ -28,15 +28,23 @@ export async function assertEmailRecipientsNotSuppressed({
   locationId,
   recipients
 } = {}) {
-  const addresses = emailAddresses(recipients);
-  if (!addresses.length) return { checked: 0 };
+  let addresses = emailAddresses(recipients);
 
   if (!pool || typeof pool.connect !== 'function' || !tenantId || !locationId) {
-    throw new PermanentJobError(
-      'Tenant email suppression storage is unavailable; outbound email is blocked.',
-      'EMAIL_SUPPRESSION_STORAGE_UNAVAILABLE'
-    );
+    if (addresses.length) {
+      throw new PermanentJobError(
+        'Tenant email suppression storage is unavailable; outbound email is blocked.',
+        'EMAIL_SUPPRESSION_STORAGE_UNAVAILABLE'
+      );
+    }
+    return { checked: 0 };
   }
+
+  const rawRecipients = (Array.isArray(recipients) ? recipients : [recipients])
+    .filter((value) => typeof value === 'string')
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const contactIds = rawRecipients.filter((value) => /^[a-f0-9-]{36}$/i.test(value));
 
   const client = await pool.connect();
   try {
@@ -45,6 +53,23 @@ export async function assertEmailRecipientsNotSuppressed({
       "SELECT set_config('app.agency_id', $1, true), set_config('app.location_id', $2, true)",
       [tenantId, locationId]
     );
+    if (contactIds.length) {
+      const contacts = await client.query(
+        `SELECT body->>'email' AS email
+         FROM location_records
+         WHERE agency_id=$1 AND location_id=$2 AND collection='contacts'
+           AND id::text = ANY($3::text[])`,
+        [tenantId, locationId, contactIds]
+      );
+      addresses = [...new Set([
+        ...addresses,
+        ...emailAddresses((contacts.rows || []).map((row) => row.email))
+      ])];
+    }
+    if (!addresses.length) {
+      await client.query('COMMIT');
+      return { checked: 0 };
+    }
     for (const email of addresses) {
       const emailHash = crypto.createHash('sha256').update(email).digest('hex');
       const result = await client.query(
