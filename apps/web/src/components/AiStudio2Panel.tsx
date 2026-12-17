@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { request } from '../lib/api';
 import { Badge, EmptyState } from './ui';
+import { Icon } from './Icon';
 import {
   AI_AGENT_TOOL_OPTIONS,
   DEFAULT_AGENT_TOOLS,
@@ -397,7 +398,7 @@ export function AiStudio2Panel() {
           {agentsQuery.isError ? (
             <div className="callout callout--danger">Could not load agent records. Check the API connection and refresh.</div>
           ) : agents.length === 0 ? (
-            <EmptyState icon="bot" title="No custom agents yet" text="Create a bounded agent or start from a specialist template below." />
+            <EmptyState icon={<Icon name="bot" size={18} />} title="No custom agents yet" text="Create a bounded agent or start from a specialist template below." />
           ) : (
             <div className="ai-studio__cards">
               {agents.map((agent) => {
@@ -479,7 +480,7 @@ export function AiStudio2Panel() {
           {runsQuery.isError ? (
             <div className="callout callout--danger">Run history could not be loaded.</div>
           ) : runs.length === 0 ? (
-            <EmptyState icon="activity" title="No run records yet" text="Validated run plans and cost records appear here when recorded." />
+            <EmptyState icon={<Icon name="activity" size={18} />} title="No run records yet" text="Validated run plans and cost records appear here when recorded." />
           ) : (
             <div className="ai-studio__run-list">
               {runs.map((run) => (
@@ -548,7 +549,7 @@ export function AiStudio2Panel() {
           {memoriesQuery.isError ? (
             <div className="callout callout--danger">Memory list could not be loaded.</div>
           ) : memories.length === 0 ? (
-            <EmptyState icon="brain" title="No memory records" text="Save an explicit, consented note to create a user or agency memory." />
+            <EmptyState icon={<Icon name="brain" size={18} />} title="No memory records" text="Save an explicit, consented note to create a user or agency memory." />
           ) : (
             <div className="ai-studio__memory-list">
               {memories.map((memory) => (
@@ -582,7 +583,7 @@ export function AiStudio2Panel() {
             </div>
           )}
           {!evalSummary && (
-            <EmptyState icon="shield-check" title="No evaluation run in this session" text="The evaluation endpoint runs deterministic policy and agent-plan checks." />
+            <EmptyState icon={<Icon name="shield-check" size={18} />} title="No evaluation run in this session" text="The evaluation endpoint runs deterministic policy and agent-plan checks." />
           )}
         </div>
       )}
