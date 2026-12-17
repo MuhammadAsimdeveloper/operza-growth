@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { request } from '../lib/api';
 import { Badge, EmptyState } from './ui';
@@ -170,7 +170,7 @@ export function AiStudio2Panel() {
     setCreateOpen(true);
   };
 
-  const handleCreateAgent = async (event: React.FormEvent) => {
+  const handleCreateAgent = async (event: FormEvent) => {
     event.preventDefault();
     if (savingAgent) return;
     setSavingAgent(true);
