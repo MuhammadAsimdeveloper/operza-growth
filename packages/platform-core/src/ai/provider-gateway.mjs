@@ -175,6 +175,8 @@ export function createAiProviderGateway({ providers = [], models = DEFAULT_MODEL
           providerStatus: p ? p.status : PROVIDER_STATUSES.NOT_CONFIGURED,
           available: Boolean(
             p &&
+            typeof p.complete === 'function' &&
+            p.capabilities.textGeneration &&
             p.status !== PROVIDER_STATUSES.NOT_CONFIGURED &&
             p.status !== PROVIDER_STATUSES.DISABLED &&
             p.status !== PROVIDER_STATUSES.TEMPORARILY_UNAVAILABLE
