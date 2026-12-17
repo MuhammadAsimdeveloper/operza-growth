@@ -4360,6 +4360,13 @@ const server = createServer(async (req, res) => {
         return sendJson(res, 413, { error: 'SendGrid event batch exceeds 1,000 events.', code: 'WEBHOOK_BATCH_TOO_LARGE' });
       }
 
+      if (!pgPool) {
+        return sendJson(res, 503, {
+          error: 'PostgreSQL is required to persist authenticated email delivery events and suppression records.',
+          code: 'EMAIL_DELIVERY_STORAGE_UNAVAILABLE'
+        });
+      }
+
       let processed = 0;
       let duplicates = 0;
       let uncorrelated = 0;
@@ -4462,7 +4469,7 @@ const server = createServer(async (req, res) => {
               `INSERT INTO email_suppressions (
                 agency_id, location_id, email_sha256, suppression_type,
                 source_provider, source_event_id, contact_id, reason_code
-              ) VALUES ($1,$2,'email',$3,'sendgrid',$4,$5,$6)
+              ) VALUES ($1,$2,$3,$4,'sendgrid',$5,$6,$7)
               ON CONFLICT (agency_id, location_id, channel, email_sha256)
               DO UPDATE SET suppression_type=EXCLUDED.suppression_type,
                             source_event_id=EXCLUDED.source_event_id,
