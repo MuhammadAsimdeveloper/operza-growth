@@ -8,6 +8,7 @@ import { runInTenantTx } from '../../../packages/db/lib/tenant-tx.mjs';
 import { createFormsRepository } from '../../../packages/db/lib/forms-repository.mjs';
 import { createContactsRepository } from '../../../packages/db/lib/contacts-repository.mjs';
 import { createOpportunitiesRepository } from '../../../packages/db/lib/opportunities-repository.mjs';
+import { evaluateFormSubmission } from '../../../packages/platform-core/src/forms-scoring.mjs';
 
 import { checkActorPermission } from '../../../packages/platform-core/src/security/route-authz.mjs';
 
@@ -108,11 +109,24 @@ export async function handleFormsRoutes(req, res, ctx) {
     }
 
     const answers = body.answers || {};
-    const validationError = validateSubmissionFields(form, answers);
-    if (validationError) {
-      sendJson(res, 400, { error: validationError, code: 'FORM_VALIDATION_FAILED' });
+    const evaluation = evaluateFormSubmission(form, answers);
+    if (!evaluation.valid) {
+      sendJson(res, 400, {
+        error: evaluation.errors[0]?.message || 'Submission validation failed.',
+        code: 'FORM_VALIDATION_FAILED',
+        details: evaluation.errors
+      });
       return true;
     }
+    const quizResult = form.kind === 'quiz'
+      ? {
+          score: evaluation.score,
+          maxScore: evaluation.maxScore,
+          passed: evaluation.passed,
+          percentage: evaluation.percentage,
+          visibleFieldIds: evaluation.visibleFieldIds
+        }
+      : null;
 
     // Derive tenant context strictly from server-side published form record
     const formAgencyId = form.agencyId;
@@ -221,7 +235,11 @@ export async function handleFormsRoutes(req, res, ctx) {
           formId: form.id,
           contactId,
           answers,
-          metadata: { source: body.source || 'web_form', submittedBy: 'public' }
+          metadata: {
+            source: body.source || 'web_form',
+            submittedBy: 'public',
+            ...(quizResult ? { quizResult } : {})
+          }
         });
 
         await opportunitiesRepo.create(tx, {
@@ -252,6 +270,7 @@ export async function handleFormsRoutes(req, res, ctx) {
       phone,
       company,
       answers,
+      ...(quizResult ? { quizResult } : {}),
       source: body.source || 'web_form',
       status: 'new',
       submittedAt: new Date().toISOString(),
@@ -297,7 +316,8 @@ export async function handleFormsRoutes(req, res, ctx) {
       message: 'Thank you! Submission received.',
       submissionId,
       contactId,
-      completion: form.completion || { type: 'message', message: 'Thank you for your submission!' }
+      completion: form.completion || { type: 'message', message: 'Thank you for your submission!' },
+      ...(quizResult ? { quizResult } : {})
     });
     return true;
   }
