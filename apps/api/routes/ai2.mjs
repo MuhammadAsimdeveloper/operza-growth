@@ -127,6 +127,7 @@ export async function handleAi2Routes(req, res, ctx) {
       const gatewayModels = ctx.aiProviderGateway?.listModels?.() || [];
       sendJson(res, 200, {
         voiceAgents: agents,
+        textModels: gatewayModels.filter(item => item.capabilities?.textGeneration),
         audioModels: gatewayModels.filter(item =>
           item.capabilities?.audioInput || item.capabilities?.audioOutput
         ),
