@@ -89,7 +89,10 @@ test('quiz scoring returns category totals and the matching configured result ti
 test('quiz result tier lower bound is inclusive and upper bound is exclusive', () => {
   const tiered = {
     kind: 'quiz',
-    fields: [{ id: 'q', type: 'select', options: ['yes', 'no'], points: { yes: 1, no: 0 } }],
+    fields: [
+      { id: 'q1', type: 'select', options: ['yes', 'no'], points: { yes: 1, no: 0 } },
+      { id: 'q2', type: 'select', options: ['yes', 'no'], points: { yes: 1, no: 0 } }
+    ],
     completion: {
       resultTiers: [
         { id: 'low', name: 'Low', minPercentage: 0, maxPercentage: 50 },
@@ -97,10 +100,10 @@ test('quiz result tier lower bound is inclusive and upper bound is exclusive', (
       ]
     }
   };
-  assert.equal(evaluateFormSubmission(tiered, { q: 'no' }).resultTier.id, 'low');
-  assert.equal(evaluateFormSubmission(tiered, { q: 'yes' }).resultTier.id, 'high');
+  assert.equal(evaluateFormSubmission(tiered, { q1: 'no', q2: 'no' }).resultTier.id, 'low');
+  assert.equal(evaluateFormSubmission(tiered, { q1: 'yes', q2: 'no' }).percentage, 50);
+  assert.equal(evaluateFormSubmission(tiered, { q1: 'yes', q2: 'no' }).resultTier.id, 'high');
 });
-
 test('quiz rejects overlapping result tiers and unknown scoring categories', () => {
   const invalid = {
     kind: 'quiz',
