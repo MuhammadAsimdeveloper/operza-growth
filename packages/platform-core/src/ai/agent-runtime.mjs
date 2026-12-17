@@ -192,8 +192,10 @@ export function createBoundedAgentRuntime({
           }
 
           const status = execRes?.status || (execRes?.ok ? 'executed' : 'failed');
+          const idempotencyKey = call.idempotencyKey || String(call.id || runId + ':' + stepsCount + ':' + call.name);
           toolCallTrace.push({
             toolId: call.name || 'unknown',
+            idempotencyKey,
             status,
             code: execRes?.code || null,
             riskClass: execRes?.riskClass || null,
@@ -209,6 +211,12 @@ export function createBoundedAgentRuntime({
             content: '<tool_result status="' + sanitizeUntrustedText(status) + '">' +
               sanitizeUntrustedText(JSON.stringify(execRes || {})) + '</tool_result>'
           });
+        }
+
+        if (toolCallTrace.some((call) => call.status === 'proposal_required')) {
+          terminalStatus = 'awaiting_approval';
+          finalAnswer = 'The requested action has been prepared but requires human approval. No external, financial or destructive action was performed.';
+          break;
         }
 
         if (stepsCount >= maxSteps) {
@@ -235,10 +243,6 @@ export function createBoundedAgentRuntime({
         outputTokens: totalOutputTokens,
         estimatedCostMicrocents: totalEstimatedCostMicrocents
       });
-
-      if (!finalAnswer && toolCallTrace.some((call) => call.status === 'proposal_required')) {
-        finalAnswer = 'The requested action has been prepared but requires human approval. No external or financial action was performed.';
-      }
 
       return {
         ok: true, runId, status: terminalStatus, content: finalAnswer,
