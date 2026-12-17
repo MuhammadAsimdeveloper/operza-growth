@@ -7583,7 +7583,10 @@ const server = createServer(async (req, res) => {
         expirePendingWorkflowApprovals,
         getOutboxRepo,
         isStagingOrProd,
-        platformDbEnabled
+        platformDbEnabled,
+        aiProviderGateway: aiPlatformGateway,
+        toolRegistry: aiToolRegistry,
+        costGovernance: aiCostGovernance
       })) {
         return;
       }
