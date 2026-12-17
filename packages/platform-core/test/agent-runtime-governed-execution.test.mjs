@@ -128,3 +128,51 @@ test('bounded agent runtime accepts persisted provider fields and parses JSON-en
   assert.equal(result.content, 'Done.');
   assert.deepEqual(executions[0].args, { query: 'Alice' });
 });
+
+
+test('bounded agent runtime stops on approval proposals and never asks the model to continue as if the action ran', async () => {
+  let modelCalls = 0;
+  const costGovernance = createCostGovernance();
+  const runtime = createBoundedAgentRuntime({
+    providerGateway: {
+      async complete() {
+        modelCalls += 1;
+        return {
+          content: '',
+          toolCalls: [{ name: 'finance.issue_refund', arguments: { invoiceId: 'inv-1', amountCents: 1000 } }],
+          usage: { inputTokens: 5, outputTokens: 2 }
+        };
+      }
+    },
+    toolRegistry: {
+      listTools: () => [{
+        id: 'finance.issue_refund',
+        name: 'Issue refund',
+        riskClass: 'financial_operation',
+        inputSchema: { type: 'object', properties: { invoiceId: { type: 'string' }, amountCents: { type: 'number' } } }
+      }],
+      authorizeAndExecute: async () => ({
+        ok: false,
+        status: 'proposal_required',
+        code: 'HUMAN_APPROVAL_REQUIRED',
+        riskClass: 'financial_operation'
+      })
+    },
+    costGovernance
+  });
+
+  const result = await runtime.runAgent({
+    runId: 'run-approval',
+    agentConfig: { provider: 'test-provider', model: 'test-model', allowedTools: ['finance.issue_refund'] },
+    messages: [{ role: 'user', content: 'Issue the refund.' }],
+    actor: { id: 'user-1', role: 'admin' },
+    tenantContext: { agencyId: 'agency-1', locationId: 'location-1' }
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.status, 'awaiting_approval');
+  assert.equal(result.toolCalls[0].status, 'proposal_required');
+  assert.match(result.content, /requires human approval/i);
+  assert.equal(modelCalls, 1);
+  assert.equal(costGovernance.recorded.length, 1);
+});
