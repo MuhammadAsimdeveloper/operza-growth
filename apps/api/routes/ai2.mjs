@@ -39,31 +39,45 @@ export async function handleAi2Routes(req, res, ctx) {
 
   if (subPath === '/agents') {
     if (!pgPool) {
-      sendJson(res, 200, { agents: [] });
+      if (method === 'GET') {
+        sendJson(res, 200, { agents: [], persistence: { mode: 'json', available: false, required: 'postgres' } });
+      } else if (method === 'POST') {
+        sendJson(res, 503, {
+          error: 'AI agent configurations require durable PostgreSQL storage. This workspace is currently using JSON mode.',
+          code: 'AI_STUDIO_STORAGE_UNAVAILABLE'
+        });
+      }
       return true;
     }
     if (method === 'GET') {
       const agents = await runInTenantTx(pgPool, tenantCtx, tx => ai2Repo.listAgents(tx));
-      sendJson(res, 200, { agents });
+      sendJson(res, 200, { agents, persistence: { mode: 'postgres', available: true } });
       return true;
     }
     if (method === 'POST') {
       const body = await readBody(req);
       const agent = await runInTenantTx(pgPool, tenantCtx, tx => ai2Repo.createAgent(tx, body || {}));
       auditLog?.('ai.v2.agent_created', actor, { id: agent.id });
-      sendJson(res, 201, { agent });
+      sendJson(res, 201, { agent, persistence: { mode: 'postgres', available: true } });
       return true;
     }
   }
 
   if (subPath === '/runs') {
     if (!pgPool) {
-      sendJson(res, 200, { runs: [] });
+      if (method === 'GET') {
+        sendJson(res, 200, { runs: [], persistence: { mode: 'json', available: false, required: 'postgres' } });
+      } else if (method === 'POST') {
+        sendJson(res, 503, {
+          error: 'AI run plans require durable PostgreSQL storage. This workspace is currently using JSON mode.',
+          code: 'AI_STUDIO_STORAGE_UNAVAILABLE'
+        });
+      }
       return true;
     }
     if (method === 'GET') {
       const runs = await runInTenantTx(pgPool, tenantCtx, tx => ai2Repo.listRuns(tx));
-      sendJson(res, 200, { runs });
+      sendJson(res, 200, { runs, persistence: { mode: 'postgres', available: true } });
       return true;
     }
     if (method === 'POST') {
@@ -92,12 +106,19 @@ export async function handleAi2Routes(req, res, ctx) {
 
   if (subPath === '/memories') {
     if (!pgPool) {
-      sendJson(res, 200, { memories: [] });
+      if (method === 'GET') {
+        sendJson(res, 200, { memories: [], persistence: { mode: 'json', available: false, required: 'postgres' } });
+      } else if (method === 'POST') {
+        sendJson(res, 503, {
+          error: 'AI memories require durable PostgreSQL storage. This workspace is currently using JSON mode.',
+          code: 'AI_STUDIO_STORAGE_UNAVAILABLE'
+        });
+      }
       return true;
     }
     if (method === 'GET') {
       const memories = await runInTenantTx(pgPool, tenantCtx, tx => ai2Repo.listMemories(tx, { userId: tenantCtx.actorId }));
-      sendJson(res, 200, { memories });
+      sendJson(res, 200, { memories, persistence: { mode: 'postgres', available: true } });
       return true;
     }
     if (method === 'POST') {
@@ -106,7 +127,7 @@ export async function handleAi2Routes(req, res, ctx) {
         const memory = await runInTenantTx(pgPool, tenantCtx, tx =>
           ai2Repo.createMemory(tx, { ...body, userId: tenantCtx.actorId })
         );
-        sendJson(res, 201, { memory });
+        sendJson(res, 201, { memory, persistence: { mode: 'postgres', available: true } });
       } catch (err) {
         sendJson(res, 400, { error: err.message, code: err.code || 'MEMORY_ERROR' });
       }
