@@ -3805,22 +3805,37 @@ const server = createServer(async (req, res) => {
       if (!/^[a-zA-Z0-9_-]{3,80}$/.test(fileId)) {
         return sendJson(res, 400, { error: 'Invalid media file identifier', code: 'INVALID_MEDIA_ID' });
       }
-      const fileRecord = (state.records.media || []).find(m => m.id === fileId);
+      const fileRecord = (state.records.media || []).find(m =>
+        m.id === fileId && m.publiclyAccessible !== false
+      );
       if (fileRecord?.scanStatus && fileRecord.scanStatus !== 'clean') {
         return sendJson(res, 403, { error: 'Media asset is quarantined or failed malware scan', code: 'MEDIA_QUARANTINED' });
       }
-
-      const MEDIA_STORAGE_DIR = path.join(dataDir, 'media');
-      const filePath = path.join(MEDIA_STORAGE_DIR, `${fileId}.bin`);
+      if (!fileRecord) return sendJson(res, 404, { error: 'Media asset not found', code: 'MEDIA_NOT_FOUND' });
 
       let fileBuffer = null;
-      try {
-        fileBuffer = await readFile(filePath);
-      } catch (err) {
-        // Fall back to state.mediaFiles if in memory from older sessions
-        const stored = (state.mediaFiles || {})[fileId];
-        if (stored) {
-          fileBuffer = Buffer.isBuffer(stored.data) ? stored.data : Buffer.from(stored.data);
+      if (fileRecord.storageProvider === 's3-compatible') {
+        const expectedPrefix = `agencies/${fileRecord.agencyId}/locations/${fileRecord.locationId}/media/${fileId}.`;
+        if (!mediaObjectStorage || typeof fileRecord.objectKey !== 'string' || !fileRecord.objectKey.startsWith(expectedPrefix)) {
+          return sendJson(res, 503, { error: 'Tenant media object storage is unavailable or its key is invalid.', code: 'MEDIA_OBJECT_STORAGE_UNAVAILABLE' });
+        }
+        try {
+          fileBuffer = await mediaObjectStorage.getObject({ key: fileRecord.objectKey });
+        } catch (error) {
+          auditLog('media.object_read_failed', null, { assetId: fileId, code: error.code || 'OBJECT_STORAGE_ERROR' });
+          return sendJson(res, 502, { error: 'Media object could not be retrieved.', code: 'MEDIA_OBJECT_READ_FAILED' });
+        }
+      } else {
+        const MEDIA_STORAGE_DIR = path.join(dataDir, 'media');
+        const filePath = path.join(MEDIA_STORAGE_DIR, `${fileId}.bin`);
+        try {
+          fileBuffer = await readFile(filePath);
+        } catch (err) {
+          // Legacy development-only fallback for assets stored before object storage.
+          const stored = (state.mediaFiles || {})[fileId];
+          if (stored) {
+            fileBuffer = Buffer.isBuffer(stored.data) ? stored.data : Buffer.from(stored.data);
+          }
         }
       }
 
