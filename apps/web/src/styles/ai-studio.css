@@ -73,3 +73,52 @@
 .ai-studio__run-result .ai-studio__run {
   background: var(--surface);
 }
+
+
+.ai-studio__budget { gap: 16px; }
+.ai-studio__usage-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.ai-studio__usage-grid > div {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+.ai-studio__usage-grid span {
+  color: var(--text-3);
+  font-size: 11px;
+}
+.ai-studio__usage-grid strong {
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.ai-studio__usage-track {
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-3);
+}
+.ai-studio__usage-track > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 160ms ease;
+}
+.ai-studio__checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ai-studio__checkbox input { accent-color: var(--accent); }
+@media (max-width: 640px) {
+  .ai-studio__usage-grid { grid-template-columns: minmax(0, 1fr); }
+}
