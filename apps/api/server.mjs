@@ -4406,7 +4406,9 @@ const server = createServer(async (req, res) => {
           bounce: 'failed',
           dropped: 'failed'
         };
-        const deliveryStatus = statusMap[event.eventType] || null;
+        const deliveryStatus = event.eventType === 'bounce' && event.bounceType === 'soft'
+          ? 'processing'
+          : statusMap[event.eventType] || null;
         const emailHash = event.email
           ? createHash('sha256').update(event.email).digest('hex')
           : null;
@@ -4460,6 +4462,8 @@ const server = createServer(async (req, res) => {
                 category: String(rawEvent.category || '').slice(0, 120),
                 reason: String(rawEvent.reason || '').slice(0, 240),
                 response: String(rawEvent.response || '').slice(0, 240),
+                bounceType: event.bounceType,
+                bounceClassification: String(rawEvent.bounce_classification || '').slice(0, 80),
                 attempt: String(rawEvent.attempt || '').slice(0, 80)
               })
             ]
@@ -4483,7 +4487,7 @@ const server = createServer(async (req, res) => {
             );
           }
 
-          const suppressionType = event.eventType === 'bounce'
+          const suppressionType = event.eventType === 'bounce' && event.bounceType === 'hard'
             ? 'hard_bounce'
             : event.eventType === 'spamreport'
               ? 'spam_report'
