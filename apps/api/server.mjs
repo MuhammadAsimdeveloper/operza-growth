@@ -7954,7 +7954,8 @@ const server = createServer(async (req, res) => {
       method, pathname, url, req, res, actor, agency, activeLocation, pgPool,
       readBody, readJson: readBody, sendJson, auditLog, state, saveState, broadcast,
       runtime: aiBoundedRuntime,
-      toolRegistry: aiToolRegistry
+      toolRegistry: aiToolRegistry,
+      costGovernance: aiCostGovernance
     };
 
     if (await handleEventsRoutes(req, res, v2RouteContext)) return;
