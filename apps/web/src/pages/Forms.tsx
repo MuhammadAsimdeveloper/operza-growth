@@ -11,6 +11,7 @@ const TABS: Array<{ value: 'all' | FormKind; label: string }> = [
   { value: 'all', label: 'All' },
   { value: 'form', label: 'Forms' },
   { value: 'survey', label: 'Surveys' },
+  { value: 'quiz', label: 'Quizzes' },
 ];
 
 const FIELD_TYPES: Array<{ value: FormFieldType; label: string; icon: string }> = [
@@ -89,11 +90,11 @@ export default function Forms() {
       <header className="atlas-dashboard__header">
         <div className="atlas-dashboard__heading">
           <div className="atlas-dashboard__breadcrumb">Workspace <span>/</span> Lead Capture &amp; Forms</div>
-          <h1>Forms &amp; Surveys</h1>
+          <h1>Forms, Surveys &amp; Quizzes</h1>
         </div>
         <div className="atlas-dashboard__toolbar">
           <button className="atlas-quick-action-button" onClick={() => setCreating(true)}>
-            <Icon name="plus" size={13} /> New {tab === 'survey' ? 'Survey' : 'Form'}
+            <Icon name="plus" size={13} /> New {tab === 'quiz' ? 'Quiz' : tab === 'survey' ? 'Survey' : 'Form'}
           </button>
         </div>
       </header>
@@ -101,7 +102,7 @@ export default function Forms() {
       <section className="atlas-hero">
         <div className="atlas-eyebrow">LEAD CAPTURE &amp; SURVEYS</div>
         <h2>Dynamic Multi-Field Ingestion Engine</h2>
-        <p>Build embeddable forms, multi-step feedback surveys, and route submissions into contact records and automated workflows.</p>
+        <p>Build embeddable forms, conditional surveys and scored quizzes. Route responses, scores and pass outcomes into contacts and automated workflows.</p>
       </section>
 
       <section className="atlas-kpis" aria-label="Form metrics">
@@ -174,18 +175,18 @@ export default function Forms() {
                       <span
                         className="avatar avatar--sm"
                         style={{
-                          background: f.kind === 'survey' ? 'var(--violet-soft)' : 'var(--accent-soft)',
-                          color: f.kind === 'survey' ? 'var(--violet)' : 'var(--accent)',
+                          background: f.kind === 'form' ? 'var(--accent-soft)' : 'var(--violet-soft)',
+                          color: f.kind === 'form' ? 'var(--accent)' : 'var(--violet)',
                           borderRadius: 7,
                         }}
                       >
-                        <Icon name={f.kind === 'survey' ? 'survey' : 'clipboard'} size={14} />
+                        <Icon name={f.kind === 'quiz' ? 'graduation-cap' : f.kind === 'survey' ? 'survey' : 'clipboard'} size={14} />
                       </span>
                       <span className="cell-main">{f.name}</span>
                     </div>
                   </td>
                   <td>
-                    <Badge tone={f.kind === 'survey' ? 'violet' : 'blue'}>{f.kind}</Badge>
+                    <Badge tone={f.kind === 'form' ? 'blue' : 'violet'}>{f.kind}</Badge>
                   </td>
                   <td className="cell-sub">{f.fields.length} fields</td>
                   <td className="cell-right cell-num">{num(f.submissions)}</td>
@@ -276,7 +277,7 @@ export default function Forms() {
 
       {creating && (
         <NewFormModal
-          defaultKind={tab === 'survey' ? 'survey' : 'form'}
+          defaultKind={tab === 'all' ? 'form' : tab}
           onClose={() => setCreating(false)}
           onCreate={async (name, kind) => {
             const id = uid('fm');
@@ -365,7 +366,7 @@ function NewFormModal({
       <div className="field" style={{ marginTop: 12 }}>
         <label>Type</label>
         <div className="segmented">
-          {(['form', 'survey'] as const).map((value) => (
+          {(['form', 'survey', 'quiz'] as const).map((value) => (
             <button
               key={value}
               type="button"
@@ -378,8 +379,7 @@ function NewFormModal({
           ))}
         </div>
         <div className="hint" style={{ marginTop: 6 }}>
-          New {kind === 'survey' ? 'surveys' : 'forms'} start unpublished with name and email fields you can edit
-          right away.
+          New {kind === 'quiz' ? 'quizzes' : kind === 'survey' ? 'surveys' : 'forms'} start unpublished. Add questions, answer points and a passing threshold before publishing.
         </div>
       </div>
     </Modal>
@@ -399,7 +399,7 @@ function FormEditor({ form, onClose }: { form: FormDef; onClose: () => void }) {
   const [conditionValue, setConditionValue] = useState('');
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [submitted, setSubmitted] = useState(false);
-  const [showScore, setShowScore] = useState(form.completion?.showScore ?? form.kind === 'survey');
+  const [showScore, setShowScore] = useState(form.completion?.showScore ?? form.kind !== 'form');
   const [passing, setPassing] = useState(
     form.completion?.passingScore !== undefined ? String(form.completion.passingScore) : '',
   );
@@ -471,7 +471,7 @@ function FormEditor({ form, onClose }: { form: FormDef; onClose: () => void }) {
   const saveField = () => {
     if (!canSaveField) return;
     const fieldPoints =
-      form.kind === 'survey' && type === 'select' && choices.length > 0
+      form.kind !== 'form' && type === 'select' && choices.length > 0
         ? Object.fromEntries(choices.map((option) => [option, points[option] ?? 0]))
         : undefined;
     const patch: Partial<FormField> = {
@@ -511,7 +511,7 @@ function FormEditor({ form, onClose }: { form: FormDef; onClose: () => void }) {
 
   return (
     <Modal
-      title={`Edit ${form.kind === 'survey' ? 'survey' : 'form'}`}
+      title={`Edit ${form.kind === 'quiz' ? 'quiz' : form.kind === 'survey' ? 'survey' : 'form'}`}
       wide
       onClose={onClose}
       footer={
@@ -662,7 +662,7 @@ function FormEditor({ form, onClose }: { form: FormDef; onClose: () => void }) {
                 {choices.length < 2 && <div className="hint">Add at least two choices to save this dropdown.</div>}
               </div>
             )}
-            {form.kind === 'survey' && type === 'select' && choices.length > 0 && (
+            {form.kind !== 'form' && type === 'select' && choices.length > 0 && (
               <div className="field" style={{ marginTop: 10 }}>
                 <label>Answer points</label>
                 <div className="grid grid--2" style={{ gap: 8 }}>
