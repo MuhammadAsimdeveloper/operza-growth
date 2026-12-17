@@ -39,6 +39,11 @@ export const PERMISSION_CATALOG = Object.freeze({
     'campaigns:execute',
     'consents:manage'
   ],
+  events: [
+    'events:read',
+    'events:write',
+    'events:checkin'
+  ],
   workflows: [
     'workflows:read',
     'workflows:create',
@@ -97,7 +102,7 @@ export const BUILTIN_ROLE_TEMPLATES = Object.freeze({
     scope: 'agency',
     permissions: [
       'agency:settings:read', 'agency:locations:manage', 'agency:audit:read',
-      ...PERMISSION_CATALOG.crm, ...PERMISSION_CATALOG.support, ...PERMISSION_CATALOG.workflows, ...PERMISSION_CATALOG.analytics
+      ...PERMISSION_CATALOG.crm, ...PERMISSION_CATALOG.support, ...PERMISSION_CATALOG.events, ...PERMISSION_CATALOG.workflows, ...PERMISSION_CATALOG.analytics
     ]
   },
   location_manager: {
@@ -105,7 +110,7 @@ export const BUILTIN_ROLE_TEMPLATES = Object.freeze({
     name: 'Location Manager',
     scope: 'location',
     permissions: [
-      'agency:settings:read', ...PERMISSION_CATALOG.crm, ...PERMISSION_CATALOG.support,
+      'agency:settings:read', ...PERMISSION_CATALOG.crm, ...PERMISSION_CATALOG.support, ...PERMISSION_CATALOG.events,
       'campaigns:read', 'campaigns:write', 'workflows:read', 'workflows:trigger', 'reports:read'
     ]
   },
