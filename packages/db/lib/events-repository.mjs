@@ -223,7 +223,7 @@ export function createEventsRepository() {
       return event;
     },
 
-    async registerAttendee(tx, eventId, input, idempotencyKey) {
+    async registerAttendee(tx, eventId, input, idempotencyKey, cancellationTokenHash = null) {
       const eventResult = await tx.query(
         `SELECT * FROM events
          WHERE agency_id = $1 AND location_id = $2 AND id = $3
@@ -303,15 +303,16 @@ export function createEventsRepository() {
         `INSERT INTO event_registrations (
           id, agency_id, location_id, event_id, ticket_type_id, attendee_name,
           attendee_email, attendee_phone, answers, ticket_code, status,
-          idempotency_key, hold_expires_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12,
+          idempotency_key, cancellation_token_hash, hold_expires_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13,
           CASE WHEN $11 = 'pending_payment' THEN now() + interval '20 minutes' ELSE NULL END)
         RETURNING *`,
         [
           randomUUID(), tx.agencyId, tx.locationId, eventId, input.ticketTypeId,
           input.attendeeName, input.email, input.phone,
           JSON.stringify(input.answers || {}), randomUUID().replaceAll('-', '').slice(0, 20).toUpperCase(),
-          paid ? 'pending_payment' : 'registered', idempotencyKey || null
+          paid ? 'pending_payment' : 'registered', idempotencyKey || null,
+          cancellationTokenHash
         ]
       );
       const registration = mapRegistration(inserted.rows[0]);
@@ -327,6 +328,22 @@ export function createEventsRepository() {
         [tx.agencyId, tx.locationId, eventId, Math.min(1000, Math.max(1, Number(limit) || 250))]
       );
       return result.rows.map(mapRegistration);
+    },
+
+    async cancelAttendeeByToken(tx, eventId, cancellationTokenHash) {
+      if (!eventId || !/^[a-f0-9]{64}$/i.test(String(cancellationTokenHash || ''))) {
+        return null;
+      }
+      const result = await tx.query(
+        `UPDATE event_registrations
+         SET status='cancelled', cancellation_token_hash=NULL
+         WHERE agency_id=$1 AND location_id=$2 AND event_id=$3
+           AND cancellation_token_hash=$4
+           AND status IN ('registered', 'pending_payment')
+         RETURNING *`,
+        [tx.agencyId, tx.locationId, eventId, cancellationTokenHash]
+      );
+      return result.rows[0] ? mapRegistration(result.rows[0]) : null;
     },
 
     async cancelAttendee(tx, eventId, registrationId) {
