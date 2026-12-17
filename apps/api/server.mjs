@@ -69,6 +69,8 @@ import { createAiProviderGateway, PROVIDER_STATUSES } from '../../packages/platf
 import { createAiCostGovernance } from '../../packages/platform-core/src/ai/cost-governance.mjs';
 import { createAiToolRegistry, TOOL_RISK_CLASSES } from '../../packages/platform-core/src/ai/tool-registry-v2.mjs';
 import { createVoiceAiSessionManager } from '../../packages/platform-core/src/ai/voice-streaming.mjs';
+import { createBoundedAgentRuntime } from '../../packages/platform-core/src/ai/agent-runtime.mjs';
+import { EmbeddedOfflineProvider } from '../../packages/platform-core/src/llm-runtime/providers/embedded-offline.mjs';
 import { handleFunnelsRoutes } from './routes/funnels.mjs';
 import { handlePaymentsRoutes } from './routes/payments.mjs';
 import { handleConversationsRoutes, recordInboundOptOut } from './routes/conversations.mjs';
@@ -134,13 +136,56 @@ const aiPlatformGateway = createAiProviderGateway({
 const aiToolRegistry = createAiToolRegistry({
   auditSink: (evt) => auditLog(evt.event, { user: { id: evt.actorId } }, evt)
 });
+const embeddedAgentProvider = new EmbeddedOfflineProvider();
+aiPlatformGateway.registerProvider({
+  id: 'local_embedded',
+  name: 'Operza Embedded Offline Runtime',
+  configured: true,
+  status: PROVIDER_STATUSES.SANDBOX_VERIFIED,
+  capabilities: {
+    textGeneration: true,
+    structuredOutput: true,
+    toolCalling: true,
+    streaming: false,
+    embeddings: true
+  },
+  complete: async (messages, options = {}) => {
+    const completion = await embeddedAgentProvider.complete(messages, options);
+    return {
+      content: completion.text || '',
+      toolCalls: Array.isArray(completion.toolCalls) ? completion.toolCalls : [],
+      usage: {
+        inputTokens: completion.usage?.promptTokens || 0,
+        outputTokens: completion.usage?.completionTokens || 0
+      }
+    };
+  }
+});
 aiToolRegistry.registerTool({
   id: 'crm.search_contacts',
   name: 'Search CRM Contacts',
   description: 'Read-only contact lookup',
   inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
   riskClass: TOOL_RISK_CLASSES.READ_ONLY,
-  handler: async ({ query }) => ({ query, results: [] })
+  handler: async ({ query }, tenant) => {
+    const normalized = String(query || '').trim().toLowerCase();
+    state.records.contacts = state.records.contacts || [];
+    const matches = state.records.contacts
+      .filter(contact =>
+        contact.agencyId === tenant.agencyId &&
+        contact.locationId === tenant.locationId &&
+        (!normalized || `${contact.firstName || ''} ${contact.lastName || ''} ${contact.email || ''} ${contact.company || ''}`.toLowerCase().includes(normalized))
+      )
+      .slice(0, 20)
+      .map(contact => ({
+        id: contact.id,
+        firstName: contact.firstName || '',
+        lastName: contact.lastName || '',
+        email: contact.email || '',
+        company: contact.company || ''
+      }));
+    return { query, count: matches.length, results: matches };
+  }
 });
 aiToolRegistry.registerTool({
   id: 'finance.issue_refund',
@@ -151,6 +196,11 @@ aiToolRegistry.registerTool({
   requiredRole: 'admin',
   requiresApproval: true,
   handler: async ({ invoiceId, amountCents }) => ({ invoiceId, amountCents, status: 'refund_proposed' })
+});
+const aiBoundedRuntime = createBoundedAgentRuntime({
+  providerGateway: aiPlatformGateway,
+  toolRegistry: aiToolRegistry,
+  costGovernance: aiCostGovernance
 });
 const aiVoiceManager = createVoiceAiSessionManager({ costGovernance: aiCostGovernance });
 const copilotRag = new RAGEngine();
@@ -7867,7 +7917,7 @@ const server = createServer(async (req, res) => {
       return;
     }
 
-    if (await handleAi2Routes(req, res, { method, pathname, actor, agency, activeLocation, pgPool, readBody, sendJson, auditLog })) {
+    if (await handleAi2Routes(req, res, { method, pathname, actor, agency, activeLocation, pgPool, readBody, sendJson, auditLog, runtime: aiBoundedRuntime })) {
       return;
     }
 
@@ -8120,6 +8170,7 @@ const server = createServer(async (req, res) => {
       costGovernance: aiCostGovernance,
       toolRegistry: aiToolRegistry,
       voiceManager: aiVoiceManager,
+      runtime: aiBoundedRuntime,
       sendJson,
       readBody,
       auditLog
