@@ -9,7 +9,7 @@ function asAnswerMap(answers) {
 }
 
 function isAnswered(value) {
-  if (typeof value === 'boolean') return value;
+  if (typeof value === 'boolean') return value === true;
   return value !== undefined && value !== null && String(value).trim() !== '';
 }
 
