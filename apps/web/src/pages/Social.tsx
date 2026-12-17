@@ -90,9 +90,9 @@ export default function Social() {
         </div>
       )}
       <section className="atlas-hero">
-        <div className="atlas-eyebrow">MULTI-NETWORK SOCIAL OS</div>
-        <h2>Omnichannel Content Planner &amp; Scheduler</h2>
-        <p>Coordinate posts across X, LinkedIn, Facebook, and Instagram, schedule content calendars, and track audience engagement.</p>
+        <div className="atlas-eyebrow">SOCIAL PUBLISHING</div>
+        <h2>Social Planner &amp; Publishing</h2>
+        <p>Publish through a verified Meta Page connection to Facebook and Instagram Business. Other networks remain draft-only until their provider adapters are connected.</p>
       </section>
 
       <section className="atlas-kpis" aria-label="Social metrics">
@@ -114,33 +114,33 @@ export default function Social() {
         </article>
         <article className="operza-kpi atlas-kpi">
           <div className="atlas-kpi__meta">
-            <span className="atlas-kpi__label">Total Engagement</span>
+            <span className="atlas-kpi__label">Recorded Engagement</span>
             <span className="atlas-status atlas-status--healthy">Interactions</span>
           </div>
           <div className="atlas-kpi__value">{num(engagement)}</div>
-          <div className="atlas-kpi__note">Likes, replies &amp; shares</div>
+          <div className="atlas-kpi__note">Not yet synced from social providers</div>
         </article>
         <article className="operza-kpi atlas-kpi">
           <div className="atlas-kpi__meta">
-            <span className="atlas-kpi__label">Connected Networks</span>
+            <span className="atlas-kpi__label">Supported Networks</span>
             <span className="atlas-status atlas-status--healthy">Synced</span>
           </div>
-          <div className="atlas-kpi__value">{new Set(state.posts.flatMap((p) => p.platforms)).size}</div>
-          <div className="atlas-kpi__note">Active publishing channels</div>
+          <div className="atlas-kpi__value">2</div>
+          <div className="atlas-kpi__note">Facebook Page · Instagram Business</div>
         </article>
       </section>
 
       <div className="card-premium" style={{ marginTop: 22, padding: '16px 20px', marginBottom: 20 }}>
         <div className="card__head" style={{ marginBottom: 12 }}>
-          <div className="card__title">Publishing Channels</div>
+          <div className="card__title">Supported Publishing</div>
           <div className="card__actions">
-            <span className="badge badge--accent">Multi-Network Ready</span>
+            <span className="badge badge--accent">Meta adapter available</span>
           </div>
         </div>
         <div className="row row--wrap" style={{ gap: 10 }}>
           {PLATFORMS.map((p) => (
-            <span key={p} className="tag" style={{ height: 28, padding: '0 11px', gap: 7, textTransform: 'capitalize' }}>
-              <Icon name={p} size={14} /> {p}
+            <span key={p} className="tag" style={{ height: 28, padding: '0 11px', gap: 7, textTransform: 'capitalize', opacity: p === 'facebook' || p === 'instagram' ? 1 : 0.55 }}>
+              <Icon name={p} size={14} /> {p}{p === 'facebook' || p === 'instagram' ? ' · publish' : ' · draft only'}
             </span>
           ))}
         </div>
