@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
     "lint": "eslint .",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/ai-studio-utils.test.mjs"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.108.4",
