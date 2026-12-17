@@ -320,3 +320,131 @@ test('AI tool approval requires durable storage and approval permissions', async
   assert.equal(await handleAi2Routes({}, {}, denied.ctx), true);
   assert.equal(denied.result.status, 403);
 });
+
+test('Voice Agent API exposes workspace-scoped drafts and honest channel readiness', async () => {
+  const voiceAgent = {
+    id: 'voice-agent-1',
+    name: 'Website assistant',
+    provider: 'openai',
+    model: 'gpt-4o-mini',
+    channel: 'web',
+    status: 'draft',
+    version: 1
+  };
+  const client = {
+    async query(sql) {
+      if (sql.includes('FROM ai_voice_agents')) return { rows: [voiceAgent] };
+      return { rows: [] };
+    },
+    release() {}
+  };
+  const { ctx, result } = context('GET', '/api/ai/v2/voice-agents');
+  ctx.pgPool = { connect: async () => client };
+  ctx.aiProviderGateway = {
+    listModels: () => [{
+      id: 'gpt-4o-mini',
+      provider: 'openai',
+      available: false,
+      providerStatus: 'not_configured',
+      capabilities: { textGeneration: true, audioInput: true, audioOutput: true }
+    }]
+  };
+
+  assert.equal(await handleAi2Routes({}, {}, ctx), true);
+  assert.equal(result.status, 200);
+  assert.equal(result.body.voiceAgents[0].id, 'voice-agent-1');
+  assert.equal(result.body.channels.phone, false);
+  assert.equal(result.body.channels.web, false);
+  assert.equal(result.body.audioModels[0].id, 'gpt-4o-mini');
+});
+
+test('Voice Agent create persists only draft configurations in the active tenant', async () => {
+  const statements = [];
+  const saved = { id: 'voice-agent-1', name: 'Web assistant', status: 'draft', version: 1 };
+  const client = {
+    async query(sql, params = []) {
+      statements.push({ sql, params });
+      if (sql.includes('INSERT INTO ai_voice_agents')) return { rows: [saved] };
+      return { rows: [] };
+    },
+    release() {}
+  };
+  const { ctx, result } = context('POST', '/api/ai/v2/voice-agents', {
+    name: 'Web assistant',
+    description: 'Website support.',
+    systemPrompt: 'Answer approved questions and transfer complex issues.',
+    provider: 'openai',
+    model: 'gpt-4o-mini',
+    voiceId: 'alloy',
+    language: 'en',
+    channel: 'web',
+    status: 'active',
+    allowedTools: [],
+    enabledFeatures: { transcription: true, recording: false, summaries: true },
+    handoffPolicy: { enabled: true, target: 'human_queue' }
+  });
+  ctx.pgPool = { connect: async () => client };
+  ctx.aiProviderGateway = {
+    listModels: () => [{
+      id: 'gpt-4o-mini',
+      provider: 'openai',
+      available: true,
+      providerStatus: 'production_connected',
+      capabilities: { textGeneration: true, audioInput: true, audioOutput: true }
+    }]
+  };
+  ctx.toolRegistry = { listTools: () => [] };
+
+  assert.equal(await handleAi2Routes({}, {}, ctx), true);
+  assert.equal(result.status, 201);
+  assert.equal(result.body.voiceAgent.status, 'draft');
+  const insert = statements.find((entry) => entry.sql.includes('INSERT INTO ai_voice_agents'));
+  assert.equal(insert.params[1], 'agency-1');
+  assert.equal(insert.params[2], 'location-1');
+  assert.equal(insert.params[10], 'web');
+});
+
+test('Voice Agent activation is blocked without a verified live channel transport', async () => {
+  const id = '33333333-3333-4333-8333-333333333333';
+  const statements = [];
+  const voiceAgent = {
+    id,
+    name: 'Web assistant',
+    description: 'Website support.',
+    system_prompt: 'Answer safely.',
+    provider: 'openai',
+    model: 'gpt-4o-mini',
+    voice_id: 'alloy',
+    language: 'en',
+    channel: 'web',
+    status: 'draft',
+    enabled_features: { transcription: true, recording: false, summaries: true },
+    handoff_policy: { enabled: true, target: 'human_queue' },
+    allowed_tools: []
+  };
+  const client = {
+    async query(sql, params = []) {
+      statements.push({ sql, params });
+      if (sql.includes('FROM ai_voice_agents')) return { rows: [voiceAgent] };
+      return { rows: [] };
+    },
+    release() {}
+  };
+  const { ctx, result } = context('POST', '/api/ai/v2/voice-agents/' + id + '/activate');
+  ctx.pgPool = { connect: async () => client };
+  ctx.aiProviderGateway = {
+    listModels: () => [{
+      id: 'gpt-4o-mini',
+      provider: 'openai',
+      available: true,
+      providerStatus: 'production_connected',
+      capabilities: { textGeneration: true, audioInput: true, audioOutput: true }
+    }]
+  };
+  ctx.toolRegistry = { listTools: () => [] };
+
+  assert.equal(await handleAi2Routes({}, {}, ctx), true);
+  assert.equal(result.status, 409);
+  assert.equal(result.body.code, 'VOICE_CHANNEL_NOT_CONNECTED');
+  assert.equal(statements.some((entry) => entry.sql.includes('UPDATE ai_voice_agents SET status=\'active\'')), false);
+});
