@@ -3858,9 +3858,14 @@ const server = createServer(async (req, res) => {
       }
       // Legacy state fallback is retained for pre-migration local assets only.
       if (!fileRecord) {
-        fileRecord = (state.records.media || []).find(m =>
+        const legacy = (state.records.media || []).find(m =>
           m.id === fileId && m.publiclyAccessible !== false
         ) || null;
+        // Once PostgreSQL is enabled, cached S3 metadata must never override the
+        // authoritative public index: another API instance may have revoked/deleted it.
+        if (legacy && (!pgPool || legacy.storageProvider !== 's3-compatible')) {
+          fileRecord = legacy;
+        }
       }
       if (fileRecord?.scanStatus && fileRecord.scanStatus !== 'clean') {
         return sendJson(res, 403, { error: 'Media asset is quarantined or failed malware scan', code: 'MEDIA_QUARANTINED' });
