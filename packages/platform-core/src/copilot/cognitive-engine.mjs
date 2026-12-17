@@ -47,11 +47,17 @@ export function synthesizeCognitiveResponse(messages = [], options = {}) {
   if (tools.length > 0) {
     if (lower.includes('contact') && (lower.includes('search') || lower.includes('find') || lower.includes('look up'))) {
       const queryMatch = userPrompt.match(/(?:search|find|look up)\s+(?:contacts?\s+)?(?:for\s+)?["']?(.+?)["']?\s*$/i);
-      toolCalls.push({
-        id: `call_${randomUUID().slice(0, 8)}`,
-        name: 'search_contacts',
-        arguments: { query: queryMatch ? queryMatch[1] : userPrompt }
-      });
+      const availableToolNames = new Set(tools.map((tool) => tool?.function?.name || tool?.name).filter(Boolean));
+      const searchToolId = availableToolNames.has('crm.search_contacts')
+        ? 'crm.search_contacts'
+        : (availableToolNames.has('search_contacts') ? 'search_contacts' : null);
+      if (searchToolId) {
+        toolCalls.push({
+          id: `call_${randomUUID().slice(0, 8)}`,
+          name: searchToolId,
+          arguments: { query: queryMatch ? queryMatch[1] : userPrompt }
+        });
+      }
     } else if (lower.includes('create contact') || lower.includes('add contact') || lower.includes('new contact') || lower.includes('new lead') || lower.includes('sarah connor')) {
       const emailMatch = userPrompt.match(/[\w.-]+@[\w.-]+\.\w+/);
       const nameMatch = userPrompt.match(/(?:contact|lead|named)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)/i);
