@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useParams } from 'react-router-dom';
 import { api } from '../lib/api';
 
@@ -57,6 +57,8 @@ export default function PublicEvent() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<RegistrationResult | null>(null);
+  const idempotencyKey = useRef<string | null>(null);
+  const resetRequestKey = () => { idempotencyKey.current = null; };
 
   useEffect(() => {
     if (!slug) return;
@@ -80,13 +82,15 @@ export default function PublicEvent() {
     setSubmitting(true);
     setError('');
     try {
+      idempotencyKey.current ||= crypto.randomUUID();
       const response = await api.events.registerPublic(slug, {
         ticketTypeId,
         attendeeName,
         email,
         phone
-      });
+      }, idempotencyKey.current);
       setResult(response as RegistrationResult);
+      idempotencyKey.current = null;
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Registration could not be completed.');
     } finally {
@@ -146,7 +150,7 @@ export default function PublicEvent() {
             <form onSubmit={submitRegistration} style={styles.form}>
               <label style={styles.field}>
                 <span>Ticket type</span>
-                <select value={ticketTypeId} onChange={(e) => setTicketTypeId(e.target.value)} required style={styles.input}>
+                <select value={ticketTypeId} onChange={(e) => { resetRequestKey(); setTicketTypeId(e.target.value); }} required style={styles.input}>
                   {event.ticketTypes.map((ticket) => (
                     <option key={ticket.id} value={ticket.id}>
                       {ticket.name} · {ticket.priceMinor === 0 ? 'Free' : money(ticket.priceMinor, ticket.currency)}
@@ -157,9 +161,9 @@ export default function PublicEvent() {
               {selectedTicket && selectedTicket.priceMinor > 0 && (
                 <div style={styles.notice}>This is a paid ticket. The place will be held temporarily, but no payment will be taken until the organiser connects a payment provider.</div>
               )}
-              <label style={styles.field}><span>Full name</span><input value={attendeeName} onChange={(e) => setAttendeeName(e.target.value)} required minLength={2} maxLength={160} style={styles.input} autoComplete="name" /></label>
-              <label style={styles.field}><span>Email address</span><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required maxLength={254} style={styles.input} autoComplete="email" /></label>
-              <label style={styles.field}><span>Phone (optional)</span><input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} style={styles.input} autoComplete="tel" /></label>
+              <label style={styles.field}><span>Full name</span><input value={attendeeName} onChange={(e) => { resetRequestKey(); setAttendeeName(e.target.value); }} required minLength={2} maxLength={160} style={styles.input} autoComplete="name" /></label>
+              <label style={styles.field}><span>Email address</span><input type="email" value={email} onChange={(e) => { resetRequestKey(); setEmail(e.target.value); }} required maxLength={254} style={styles.input} autoComplete="email" /></label>
+              <label style={styles.field}><span>Phone (optional)</span><input type="tel" value={phone} onChange={(e) => { resetRequestKey(); setPhone(e.target.value); }} style={styles.input} autoComplete="tel" /></label>
               <button style={styles.submit} disabled={submitting || !ticketTypeId}>{submitting ? 'Submitting…' : selectedTicket?.priceMinor ? 'Reserve ticket' : 'Register for free'}</button>
             </form>
           )}
