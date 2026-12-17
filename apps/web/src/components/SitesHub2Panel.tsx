@@ -32,6 +32,7 @@ export function SitesHub2Panel() {
   const [history, setHistory] = useState<SectionItem[][]>([]);
   const [validationMsg, setValidationMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [aiBrief, setAiBrief] = useState('');
 
   const catalogQ = useQuery({
     queryKey: ['sites2', 'catalog'],
@@ -57,6 +58,22 @@ export function SitesHub2Panel() {
       qc.invalidateQueries({ queryKey: ['sites2', 'list'] });
     },
     onError: (err: Error) => setErrorMsg(err.message),
+  });
+
+  const generateAiDraftMut = useMutation({
+    mutationFn: () =>
+      request<{ draft: { slug: string; title: string; sections: SectionItem[] }; validation: { schemaVersion: number } }>('/api/sites/v2/ai/draft', {
+        method: 'POST',
+        body: JSON.stringify({ brief: aiBrief })
+      }),
+    onSuccess: (result) => {
+      setHistory((current) => [...current.slice(-19), sections]);
+      setSections(result.draft.sections);
+      setSelectedSecId(result.draft.sections[0]?.id || '');
+      setErrorMsg(null);
+      setValidationMsg('AI draft validated against Sites schema v' + result.validation.schemaVersion + '. Review and edit it before saving.');
+    },
+    onError: (error: Error) => setErrorMsg(error.message)
   });
 
   const validatePageMut = useMutation({
@@ -123,6 +140,31 @@ export function SitesHub2Panel() {
 
       {tab === 'editor' && (
         <div style={{ display: 'grid', gap: 12 }}>
+          <div style={{ display: 'grid', gap: 8, padding: 12, border: '1px solid var(--line)', borderRadius: 8 }}>
+            <div>
+              <strong style={{ fontSize: 13 }}>AI page draft</strong>
+              <p style={{ margin: '4px 0 0', fontSize: 12, color: 'var(--text-2)' }}>
+                Generate a schema-validated starting point. The result stays editable here and is not saved or published automatically.
+              </p>
+            </div>
+            <textarea
+              className="textarea"
+              rows={3}
+              maxLength={5000}
+              value={aiBrief}
+              onChange={(event) => setAiBrief(event.target.value)}
+              placeholder="Describe the business, target audience, offer, tone and primary conversion goal…"
+            />
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <Button
+                variant="primary"
+                disabled={generateAiDraftMut.isPending || aiBrief.trim().length < 20}
+                onClick={() => generateAiDraftMut.mutate()}
+              >
+                {generateAiDraftMut.isPending ? 'Generating…' : 'Generate editable draft'}
+              </Button>
+            </div>
+          </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 8, padding: 10, borderRadius: 8, background: 'var(--surface-2)', border: '1px solid var(--line)' }}>
             <div style={{ display: 'flex', gap: 6 }}>
               {(['desktop', 'tablet', 'mobile'] as Device[]).map((d) => (
