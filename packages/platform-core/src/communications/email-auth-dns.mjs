@@ -21,7 +21,7 @@ export function normaliseDnsAuthRecords(domainInput, inputs) {
       throw Object.assign(new Error('Record ' + (index + 1) + ' must be TXT or CNAME.'), { code: 'INVALID_EMAIL_DNS_RECORD_TYPE' });
     }
     const hostInput = String(input?.host || '').trim().toLowerCase();
-    const host = hostInput === '@'
+    const host = hostInput === '@' || hostInput === domain
       ? domain
       : hostInput.endsWith('.' + domain)
         ? hostInput
