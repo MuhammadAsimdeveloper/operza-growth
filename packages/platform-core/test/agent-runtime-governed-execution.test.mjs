@@ -65,6 +65,11 @@ test('bounded agent runtime exposes only allowlisted tool schemas to the model a
   assert.equal(result.content, 'I found one matching contact.');
   assert.equal(prompts.length, 2);
   assert.deepEqual(prompts[0].tools.map(tool => tool.function.name), ['crm.search_contacts']);
+  const assistantToolRequest = prompts[1].messages.find(message => message.role === 'assistant' && Array.isArray(message.tool_calls));
+  const toolResultMessage = prompts[1].messages.find(message => message.role === 'tool');
+  assert.equal(assistantToolRequest.tool_calls[0].function.name, 'crm.search_contacts');
+  assert.equal(toolResultMessage.tool_call_id, assistantToolRequest.tool_calls[0].id);
+  assert.match(toolResultMessage.content, /status="executed"/);
   assert.deepEqual(executed[0].tenantContext, { agencyId: 'agency-1', locationId: 'location-1' });
   assert.equal(result.toolCalls[0].status, 'executed');
   assert.equal(costGovernance.recorded.length, 1);
