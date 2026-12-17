@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS event_ticket_types (
   status text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive')),
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (agency_id, location_id, id),
+  UNIQUE (agency_id, location_id, event_id, id),
   FOREIGN KEY (agency_id, location_id, event_id)
     REFERENCES events(agency_id, location_id, id) ON DELETE CASCADE
 );
@@ -72,8 +73,8 @@ CREATE TABLE IF NOT EXISTS event_registrations (
   PRIMARY KEY (agency_id, location_id, id),
   FOREIGN KEY (agency_id, location_id, event_id)
     REFERENCES events(agency_id, location_id, id) ON DELETE CASCADE,
-  FOREIGN KEY (agency_id, location_id, ticket_type_id)
-    REFERENCES event_ticket_types(agency_id, location_id, id)
+  FOREIGN KEY (agency_id, location_id, event_id, ticket_type_id)
+    REFERENCES event_ticket_types(agency_id, location_id, event_id, id)
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS event_registrations_ticket_code_idx
