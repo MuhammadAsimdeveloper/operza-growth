@@ -8225,6 +8225,7 @@ const server = createServer(async (req, res) => {
         { id: 'zapier', name: 'Zapier & Webhooks API', category: 'Automation', description: 'Operza exposes a tenant-scoped REST Hook API for Zapier; no external Zapier account is assumed connected.', icon: 'zap', connected: false, accountName: '', status: 'unconfigured', lastSyncAt: null },
         { id: 'stripe', name: 'Stripe', category: 'Payment', description: 'Credit card processing, subscriptions, and payment links', icon: 'credit-card', connected: false, accountName: '', status: 'disabled_pending_compliance', lastSyncAt: null },
         { id: 'meta_ads', name: 'Meta Ads', category: 'Marketing', description: 'Instant lead sync from Facebook & Instagram lead forms', icon: 'facebook', connected: false, accountName: '', status: 'unconfigured', lastSyncAt: null },
+        { id: 'meta_social', name: 'Meta Social', category: 'Marketing', description: 'Publish Facebook Page feed posts and Instagram business image posts', icon: 'facebook', connected: false, accountName: '', status: 'unconfigured', lastSyncAt: null },
         { id: 'shopify', name: 'Shopify', category: 'Commerce', description: 'E-commerce store orders, customer import, and product sync', icon: 'store', connected: false, accountName: '', status: 'unconfigured', lastSyncAt: null },
         { id: 'slack', name: 'Slack', category: 'Notifications', description: 'Real-time notifications for leads, booked appointments, and deals', icon: 'message', connected: false, accountName: '', status: 'unconfigured', lastSyncAt: null }
       ];
@@ -8311,7 +8312,8 @@ const server = createServer(async (req, res) => {
         twilio: 'sms.twilio',
         sendgrid: 'email.sendgrid',
         resend: 'email.resend',
-        whatsapp: 'whatsapp.meta_cloud'
+        whatsapp: 'whatsapp.meta_cloud',
+        meta_social: 'social.meta'
       };
 
       const providerKey = adapterMap[integrationId];
@@ -8323,7 +8325,9 @@ const server = createServer(async (req, res) => {
             accountId: body.accountId || body.config?.accountId,
             fromNumber: body.fromNumber || body.config?.fromNumber,
             senderEmail: body.senderEmail || body.config?.senderEmail,
-            phoneNumberId: body.phoneNumberId || body.config?.phoneNumberId
+            phoneNumberId: body.phoneNumberId || body.config?.phoneNumberId,
+            pageId: body.pageId || body.config?.pageId || body.accountId,
+            instagramBusinessId: body.instagramBusinessId || body.config?.instagramBusinessId
           },
           fetchFn: globalThis.fetch
         });
@@ -8354,7 +8358,9 @@ const server = createServer(async (req, res) => {
       target.verifiedAt = new Date().toISOString();
       target.config = {
         hasApiKey: true,
-        accountId: body.accountId || null,
+        accountId: body.accountId || body.pageId || null,
+        pageId: body.pageId || body.config?.pageId || body.accountId || null,
+        instagramBusinessId: body.instagramBusinessId || body.config?.instagramBusinessId || null,
         secretRef: secretRef || null
       };
 
@@ -8451,7 +8457,9 @@ const server = createServer(async (req, res) => {
       const verification = await adapter.verify({
         secret,
         config: {
-          accountId: target.config?.accountId
+          accountId: target.config?.accountId,
+          pageId: target.config?.pageId || target.config?.accountId,
+          instagramBusinessId: target.config?.instagramBusinessId
         },
         fetchFn: globalThis.fetch
       });
