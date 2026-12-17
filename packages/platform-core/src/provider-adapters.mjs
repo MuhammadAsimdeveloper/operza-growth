@@ -370,7 +370,12 @@ export const metaSocialAdapter = Object.freeze({
         );
         const data = await responseJson(res);
         if (!res.ok || typeof data.id !== 'string') {
-          return failure('META_FACEBOOK_PUBLISH_FAILED', res.status, false, data?.error?.message);
+          return failure(
+            'META_FACEBOOK_PUBLISH_FAILED',
+            res.status,
+            res.status >= 500 || (res.ok && typeof data.id !== 'string'),
+            data?.error?.message
+          );
         }
         return {
           ok: true,
@@ -402,7 +407,12 @@ export const metaSocialAdapter = Object.freeze({
         );
         const created = await responseJson(createRes);
         if (!createRes.ok || typeof created.id !== 'string') {
-          return failure('META_INSTAGRAM_CONTAINER_FAILED', createRes.status, false, created?.error?.message);
+          return failure(
+            'META_INSTAGRAM_CONTAINER_FAILED',
+            createRes.status,
+            createRes.status >= 500 || (createRes.ok && typeof created.id !== 'string'),
+            created?.error?.message
+          );
         }
 
         const publishRes = await request(
@@ -416,7 +426,12 @@ export const metaSocialAdapter = Object.freeze({
         );
         const published = await responseJson(publishRes);
         if (!publishRes.ok || typeof published.id !== 'string') {
-          return failure('META_INSTAGRAM_PUBLISH_FAILED', publishRes.status, false, published?.error?.message);
+          return failure(
+            'META_INSTAGRAM_PUBLISH_FAILED',
+            publishRes.status,
+            publishRes.status >= 500 || (publishRes.ok && typeof published.id !== 'string'),
+            published?.error?.message
+          );
         }
         return {
           ok: true,
