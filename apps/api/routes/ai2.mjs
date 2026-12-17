@@ -15,6 +15,39 @@ import { validateVoiceAgentConfig } from '../../../packages/platform-core/src/ai
 
 const ai2Repo = createAi2Repository();
 function gatewayModels(ctx) { return ctx.aiProviderGateway?.listModels?.() || []; }
+
+function listExecutableAgentModels(ctx) {
+  const gateway = ctx.aiProviderGateway;
+  if (gateway && typeof gateway.listModels === 'function') {
+    const readinessByStatus = {
+      configured: MODEL_READINESS.CONFIGURED,
+      credential_verified: MODEL_READINESS.CONNECTION_TESTED,
+      sandbox_verified: MODEL_READINESS.CAPABILITY_VERIFIED,
+      production_connected: MODEL_READINESS.OPERATIONALLY_VERIFIED
+    };
+    return gateway.listModels()
+      .filter(model => model?.capabilities?.textGeneration)
+      .map(model => {
+        const readiness = model.available
+          ? (readinessByStatus[model.providerStatus] || MODEL_READINESS.CONFIGURED)
+          : MODEL_READINESS.UNAVAILABLE;
+        return {
+          ...model,
+          modelId: model.id,
+          readiness,
+          available: Boolean(model.available)
+        };
+      });
+  }
+
+  // Test-only/legacy adapter compatibility. Production server context always
+  // supplies the executable provider gateway.
+  const legacy = ctx.modelRouter?.listModels?.() || [];
+  return legacy.map(model => ({
+    ...model,
+    available: model.readiness !== MODEL_READINESS.UNAVAILABLE
+  }));
+}
 const modelRouter = createModelRouterV2({
   initialReadiness: {
     'gpt-4o-mini': process.env.OPENAI_API_KEY ? MODEL_READINESS.CONFIGURED : MODEL_READINESS.UNAVAILABLE
@@ -44,7 +77,7 @@ export async function handleAi2Routes(req, res, ctx) {
       sendJson(res, 403, { error: 'AI read permission required', code: 'FORBIDDEN' });
       return true;
     }
-    sendJson(res, 200, { models: (ctx.modelRouter || modelRouter).listModels() });
+    sendJson(res, 200, { models: listExecutableAgentModels(ctx) });
     return true;
   }
 
@@ -464,6 +497,16 @@ export async function handleAi2Routes(req, res, ctx) {
         sendJson(res, 409, { error: 'This agent is not active.', code: 'AGENT_NOT_ACTIVE' });
         return true;
       }
+      const executableModel = listExecutableAgentModels(ctx).find(model =>
+        model.modelId === agent.model && model.provider === agent.provider && model.available
+      );
+      if (!executableModel) {
+        sendJson(res, 503, {
+          error: 'The agent provider no longer has an executable text-completion adapter. Reconnect the provider or select an available model.',
+          code: 'AI_MODEL_UNAVAILABLE'
+        });
+        return true;
+      }
 
       const governance = await runInTenantTx(pgPool, tenantCtx, tx => ai2Repo.getAgencyAiUsageSummary(tx));
       costGovernance?.setTenantMonthlyBudget?.({
@@ -609,7 +652,7 @@ export async function handleAi2Routes(req, res, ctx) {
       return true;
     }
     const body = await readBody(req);
-    const modelRegistry = (ctx.modelRouter || modelRouter).listModels();
+    const modelRegistry = listExecutableAgentModels(ctx);
     const toolIds = (ctx.toolRegistry?.listTools?.() || []).map((tool) => tool.id);
     const validation = validateAgentImport(body?.bundle || body, {
       models: modelRegistry,
@@ -780,7 +823,7 @@ export async function handleAi2Routes(req, res, ctx) {
     }
     if (method === 'POST') {
       const body = await readBody(req);
-      const selectedModel = (ctx.modelRouter || modelRouter).listModels().find(item => item.modelId === body?.model);
+      const selectedModel = listExecutableAgentModels(ctx).find(item => item.modelId === body?.model);
       if (!selectedModel || selectedModel.readiness === MODEL_READINESS.UNAVAILABLE) {
         sendJson(res, 400, { error: 'The selected AI model is unavailable or not configured for execution.', code: 'AI_MODEL_UNAVAILABLE' });
         return true;
