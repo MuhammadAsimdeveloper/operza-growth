@@ -47,3 +47,92 @@ test('non-quiz forms retain no public score while keeping conditional field vali
   assert.equal(result.score, null);
   assert.equal(result.passed, null);
 });
+
+test('quiz scoring returns category totals and the matching configured result tier', () => {
+  const categorized = {
+    ...form,
+    scoringCategories: [
+      { id: 'fundamentals', name: 'Fundamentals' },
+      { id: 'practical', name: 'Practical skills' }
+    ],
+    fields: [
+      { id: 'q1', label: 'First question', type: 'select', required: true, options: ['A', 'B'], points: { A: 2, B: 0 }, scoreCategoryId: 'fundamentals' },
+      { id: 'q2', label: 'Second question', type: 'select', required: true, options: ['A', 'B'], points: { A: 1, B: 0 }, scoreCategoryId: 'fundamentals' },
+      { id: 'q3', label: 'Third question', type: 'select', required: true, options: ['A', 'B'], points: { A: 2, B: 0 }, scoreCategoryId: 'practical' }
+    ],
+    completion: {
+      showScore: true,
+      resultTiers: [
+        { id: 'beginner', name: 'Beginner', minPercentage: 0, maxPercentage: 50, message: 'Keep practising.' },
+        { id: 'ready', name: 'Ready', minPercentage: 50, maxPercentage: 100, message: 'Good work.', ctaLabel: 'View next lesson', ctaUrl: '/lessons/next' }
+      ]
+    }
+  };
+
+  const result = evaluateFormSubmission(categorized, { q1: 'A', q2: 'B', q3: 'A' });
+  assert.equal(result.valid, true);
+  assert.deepEqual(result.categoryScores, [
+    { categoryId: 'fundamentals', name: 'Fundamentals', score: 2, maxScore: 3, percentage: 66.67 },
+    { categoryId: 'practical', name: 'Practical skills', score: 2, maxScore: 2, percentage: 100 }
+  ]);
+  assert.deepEqual(result.resultTier, {
+    id: 'ready',
+    name: 'Ready',
+    minPercentage: 50,
+    maxPercentage: 100,
+    message: 'Good work.',
+    ctaLabel: 'View next lesson',
+    ctaUrl: '/lessons/next'
+  });
+});
+
+test('quiz result tier lower bound is inclusive and upper bound is exclusive', () => {
+  const tiered = {
+    kind: 'quiz',
+    fields: [{ id: 'q', type: 'select', options: ['yes', 'no'], points: { yes: 1, no: 0 } }],
+    completion: {
+      resultTiers: [
+        { id: 'low', name: 'Low', minPercentage: 0, maxPercentage: 50 },
+        { id: 'high', name: 'High', minPercentage: 50, maxPercentage: 100 }
+      ]
+    }
+  };
+  assert.equal(evaluateFormSubmission(tiered, { q: 'no' }).resultTier.id, 'low');
+  assert.equal(evaluateFormSubmission(tiered, { q: 'yes' }).resultTier.id, 'high');
+});
+
+test('quiz rejects overlapping result tiers and unknown scoring categories', () => {
+  const invalid = {
+    kind: 'quiz',
+    scoringCategories: [{ id: 'known', name: 'Known' }],
+    fields: [{ id: 'q', type: 'select', options: ['a'], points: { a: 1 }, scoreCategoryId: 'missing' }],
+    completion: {
+      resultTiers: [
+        { id: 'one', name: 'One', minPercentage: 0, maxPercentage: 60 },
+        { id: 'two', name: 'Two', minPercentage: 50, maxPercentage: 100 }
+      ]
+    }
+  };
+  const result = evaluateFormSubmission(invalid, { q: 'a' });
+  assert.equal(result.valid, false);
+  assert.ok(result.errors.some((error) => error.code === 'OVERLAPPING_RESULT_TIERS'));
+  assert.ok(result.errors.some((error) => error.code === 'UNKNOWN_SCORE_CATEGORY'));
+});
+
+test('quiz category results ignore conditional fields that are not visible', () => {
+  const conditional = {
+    kind: 'quiz',
+    scoringCategories: [{ id: 'core', name: 'Core' }],
+    fields: [
+      { id: 'gate', type: 'select', options: ['no', 'yes'], points: { yes: 1, no: 0 }, scoreCategoryId: 'core' },
+      { id: 'followup', type: 'select', options: ['yes', 'no'], points: { yes: 5, no: 0 }, scoreCategoryId: 'core', showIf: { fieldId: 'gate', equals: 'yes' } }
+    ],
+    completion: { resultTiers: [{ id: 'low', name: 'Low', minPercentage: 0, maxPercentage: 100 }] }
+  };
+  const result = evaluateFormSubmission(conditional, { gate: 'no' });
+  assert.equal(result.valid, true);
+  assert.deepEqual(result.categoryScores, [
+    { categoryId: 'core', name: 'Core', score: 0, maxScore: 1, percentage: 0 }
+  ]);
+  assert.equal(result.resultTier.id, 'low');
+});
