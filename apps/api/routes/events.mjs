@@ -11,10 +11,10 @@ import { checkActorPermission } from '../../../packages/platform-core/src/securi
 const eventsRepo = createEventsRepository();
 
 function canReadEvents(actor) {
-  return checkActorPermission(actor, 'events:read', ['campaigns:read', 'reports:read']);
+  return checkActorPermission(actor, 'events:read');
 }
 function canWriteEvents(actor) {
-  return checkActorPermission(actor, 'events:write', ['campaigns:write']);
+  return checkActorPermission(actor, 'events:write');
 }
 function errorStatus(code) {
   if (code === 'FORBIDDEN') return 403;
@@ -186,7 +186,7 @@ export async function handleEventsRoutes(req, res, ctx) {
   }
 
   if (method === 'POST' && action === 'check-in') {
-    if (!canWriteEvents(actor)) {
+    if (!checkActorPermission(actor, 'events:checkin', ['events:write'])) {
       sendJson(res, 403, { error: 'Event check-in permission required.', code: 'FORBIDDEN' });
       return true;
     }
