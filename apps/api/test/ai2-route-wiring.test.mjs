@@ -268,3 +268,55 @@ test('AI v2 agent export and import require explicit management permissions', as
   assert.equal(result.status, 403);
   assert.equal(result.body.code, 'FORBIDDEN');
 });
+
+test('AI tool approval is recorded as one-time evidence and does not execute the action immediately', async () => {
+  const toolCallId = '33333333-3333-4333-8333-333333333333';
+  const statements = [];
+  const client = {
+    async query(sql, params = []) {
+      statements.push({ sql, params });
+      if (sql.includes('UPDATE ai_tool_calls') && sql.includes("approval_status = 'approved'")) {
+        return { rows: [{
+          id: toolCallId,
+          run_id: 'run-1',
+          tool_name: 'finance.issue_refund',
+          risk_level: 'financial_operation',
+          input_digest: 'a'.repeat(64),
+          approval_status: 'approved',
+          approved_by: 'user-1',
+          approved_at: '2026-12-17T00:00:00.000Z',
+          approval_expires_at: '2026-12-17T00:15:00.000Z'
+        }] };
+      }
+      return { rows: [] };
+    },
+    release() {}
+  };
+  const { ctx, result } = context(
+    'POST',
+    '/api/ai/v2/tool-calls/' + toolCallId + '/approve',
+    { note: 'Approved for the requested invoice only.' }
+  );
+  ctx.pgPool = { connect: async () => client };
+
+  assert.equal(await handleAi2Routes({}, {}, ctx), true);
+  assert.equal(result.status, 200);
+  assert.equal(result.body.approval.status, 'approved');
+  assert.equal(result.body.execution, 'not_started');
+  assert.match(result.body.message, /exact same tool arguments/i);
+  const update = statements.find((entry) => entry.sql.includes('UPDATE ai_tool_calls'));
+  assert.deepEqual(update.params.slice(0, 4), ['agency-1', 'location-1', toolCallId, 'user-1']);
+});
+
+test('AI tool approval requires durable storage and approval permissions', async () => {
+  const id = '33333333-3333-4333-8333-333333333333';
+  const unavailable = context('POST', '/api/ai/v2/tool-calls/' + id + '/approve');
+  assert.equal(await handleAi2Routes({}, {}, unavailable.ctx), true);
+  assert.equal(unavailable.result.status, 503);
+
+  const denied = context('POST', '/api/ai/v2/tool-calls/' + id + '/approve');
+  denied.ctx.actor.permissions = ['ai:read'];
+  denied.ctx.pgPool = { connect: async () => ({ query: async () => ({ rows: [] }), release() {} }) };
+  assert.equal(await handleAi2Routes({}, {}, denied.ctx), true);
+  assert.equal(denied.result.status, 403);
+});
