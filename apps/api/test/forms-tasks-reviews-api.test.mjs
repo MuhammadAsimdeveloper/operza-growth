@@ -177,3 +177,45 @@ test('Agency API: non-admin member cannot invite team members or escalate roles'
   await handleAgencyRoutes(roleReq.req, roleReq.res, { ...ctx, method: 'PUT', pathname: '/api/agency/team/m-user/role', readBody: roleReq.readBody, sendJson: roleReq.sendJson });
   assert.equal(roleReq.getResult().statusCode, 403);
 });
+
+
+test('Forms API scores quiz submissions from saved answer points on the server', async () => {
+  const { state, ctx } = makeCtx();
+  state.records.forms.push({
+    id: 'quiz-1',
+    agencyId: 'agency-1',
+    locationId: 'loc-1',
+    name: 'AI Basics',
+    publicSlug: 'ai-basics-quiz',
+    kind: 'quiz',
+    status: 'published',
+    published: true,
+    fields: [
+      { id: 'q1', label: 'What is AI?', type: 'select', required: true, options: ['A', 'B'], points: { A: 2, B: 0 } },
+      { id: 'q2', label: 'Which language?', type: 'select', required: true, options: ['Python', 'HTML'], points: { Python: 3, HTML: 0 }, showIf: { fieldId: 'q1', equals: 'A' } }
+    ],
+    completion: { showScore: true, passingScore: 4 },
+    submissions: 0
+  });
+  const request = makeReqRes({
+    method: 'POST',
+    pathname: '/api/forms/submit/ai-basics-quiz',
+    body: { answers: { firstName: 'Jane', email: 'jane@example.com', q1: 'A', q2: 'Python' } }
+  });
+  await handleFormsRoutes(request.req, request.res, {
+    ...ctx,
+    method: 'POST',
+    pathname: '/api/forms/submit/ai-basics-quiz',
+    readBody: request.readBody,
+    sendJson: request.sendJson
+  });
+  assert.equal(request.getResult().statusCode, 200);
+  assert.deepEqual(request.getResult().jsonBody.quizResult, {
+    score: 5,
+    maxScore: 5,
+    passed: true,
+    percentage: 100,
+    visibleFieldIds: ['q1', 'q2']
+  });
+  assert.equal(state.records.formSubmissions[0].quizResult.score, 5);
+});
