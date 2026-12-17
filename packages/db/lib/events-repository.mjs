@@ -242,7 +242,12 @@ export function createEventsRepository() {
            LIMIT 1`,
           [tx.agencyId, tx.locationId, eventId, idempotencyKey]
         );
-        if (existing.rows[0]) return { deduplicated: true, registration: mapRegistration(existing.rows[0]) };
+        if (existing.rows[0]) {
+          const registration = mapRegistration(existing.rows[0]);
+          const paymentRequired = registration.status === 'pending_payment';
+          if (paymentRequired) delete registration.ticketCode;
+          return { deduplicated: true, registration, paymentRequired };
+        }
       }
 
       const ticketResult = await tx.query(
