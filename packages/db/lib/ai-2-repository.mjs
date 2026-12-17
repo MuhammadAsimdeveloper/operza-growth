@@ -217,7 +217,110 @@ export function createAi2Repository() {
           safeStatus
         ]
       );
+      await tx.query(
+        `INSERT INTO ai_agency_usage_monthly (
+          agency_id, month_start, input_tokens, output_tokens, embedding_tokens,
+          voice_seconds, cost_microcents, events
+        ) VALUES ($1, date_trunc('month', now())::date, $2, $3, $4, $5, $6, 1)
+        ON CONFLICT (agency_id, month_start) DO UPDATE SET
+          input_tokens = ai_agency_usage_monthly.input_tokens + EXCLUDED.input_tokens,
+          output_tokens = ai_agency_usage_monthly.output_tokens + EXCLUDED.output_tokens,
+          embedding_tokens = ai_agency_usage_monthly.embedding_tokens + EXCLUDED.embedding_tokens,
+          voice_seconds = ai_agency_usage_monthly.voice_seconds + EXCLUDED.voice_seconds,
+          cost_microcents = ai_agency_usage_monthly.cost_microcents + EXCLUDED.cost_microcents,
+          events = ai_agency_usage_monthly.events + 1,
+          updated_at = now()`,
+        [
+          tx.agencyId,
+          Math.max(0, Math.floor(Number(inputTokens) || 0)),
+          Math.max(0, Math.floor(Number(outputTokens) || 0)),
+          Math.max(0, Math.floor(Number(embeddingTokens) || 0)),
+          Math.max(0, Math.floor(Number(voiceSeconds) || 0)),
+          Math.max(0, Math.floor(Number(actualProviderCostMicrocents ?? estimatedCostMicrocents) || 0))
+        ]
+      );
       return res.rows[0];
+    },
+
+    async getAgencyAiUsageSummary(tx) {
+      const [budgetResult, usageResult] = await Promise.all([
+        tx.query(
+          `SELECT monthly_budget_microcents, alert_threshold_percent, hard_limit, updated_by, updated_at
+           FROM ai_agency_ai_budgets WHERE agency_id = $1 LIMIT 1`,
+          [tx.agencyId]
+        ),
+        tx.query(
+          `SELECT month_start, input_tokens, output_tokens, embedding_tokens, voice_seconds,
+                  cost_microcents, events
+           FROM ai_agency_usage_monthly
+           WHERE agency_id = $1 AND month_start = date_trunc('month', now())::date
+           LIMIT 1`,
+          [tx.agencyId]
+        )
+      ]);
+      const budget = budgetResult.rows[0] || {
+        monthly_budget_microcents: 50000000,
+        alert_threshold_percent: 80,
+        hard_limit: true,
+        updated_by: null,
+        updated_at: null
+      };
+      const usage = usageResult.rows[0] || {
+        month_start: new Date(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1),
+        input_tokens: 0,
+        output_tokens: 0,
+        embedding_tokens: 0,
+        voice_seconds: 0,
+        cost_microcents: 0,
+        events: 0
+      };
+      const monthlyBudgetMicrocents = Number(budget.monthly_budget_microcents);
+      const spentMicrocents = Number(usage.cost_microcents);
+      return {
+        month: String(usage.month_start).slice(0, 7),
+        monthlyBudgetMicrocents,
+        spentMicrocents,
+        remainingMicrocents: Math.max(0, monthlyBudgetMicrocents - spentMicrocents),
+        usagePercent: monthlyBudgetMicrocents > 0 ? Math.round((spentMicrocents / monthlyBudgetMicrocents) * 10000) / 100 : 0,
+        alertThresholdPercent: Number(budget.alert_threshold_percent),
+        hardLimit: Boolean(budget.hard_limit),
+        inputTokens: Number(usage.input_tokens),
+        outputTokens: Number(usage.output_tokens),
+        embeddingTokens: Number(usage.embedding_tokens),
+        voiceSeconds: Number(usage.voice_seconds),
+        events: Number(usage.events),
+        updatedBy: budget.updated_by || null,
+        updatedAt: budget.updated_at || null
+      };
+    },
+
+    async setAgencyAiBudget(tx, {
+      monthlyBudgetMicrocents,
+      alertThresholdPercent = 80,
+      hardLimit = true,
+      updatedBy = null
+    } = {}) {
+      const budget = Number(monthlyBudgetMicrocents);
+      const threshold = Number(alertThresholdPercent);
+      if (!Number.isSafeInteger(budget) || budget < 0 || budget > 9_000_000_000_000) {
+        throw Object.assign(new Error('Monthly AI budget must be a non-negative integer in microcents.'), { code: 'INVALID_AI_BUDGET' });
+      }
+      if (!Number.isInteger(threshold) || threshold < 1 || threshold > 100) {
+        throw Object.assign(new Error('AI budget alert threshold must be between 1 and 100.'), { code: 'INVALID_AI_ALERT_THRESHOLD' });
+      }
+      await tx.query(
+        `INSERT INTO ai_agency_ai_budgets (
+          agency_id, monthly_budget_microcents, alert_threshold_percent, hard_limit, updated_by, updated_at
+        ) VALUES ($1, $2, $3, $4, $5, now())
+        ON CONFLICT (agency_id) DO UPDATE SET
+          monthly_budget_microcents = EXCLUDED.monthly_budget_microcents,
+          alert_threshold_percent = EXCLUDED.alert_threshold_percent,
+          hard_limit = EXCLUDED.hard_limit,
+          updated_by = EXCLUDED.updated_by,
+          updated_at = now()`,
+        [tx.agencyId, budget, threshold, Boolean(hardLimit), updatedBy]
+      );
+      return this.getAgencyAiUsageSummary(tx);
     },
 
     async listRuns(tx, { limit = 50 } = {}) {
