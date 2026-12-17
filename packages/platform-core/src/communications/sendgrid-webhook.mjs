@@ -50,6 +50,13 @@ export function normaliseSendGridEvent(input = {}) {
     providerEventId: providerEventId || null,
     providerMessageId: providerMessageId.slice(0, 255) || null,
     eventType: eventType.slice(0, 60),
+    bounceType: eventType === 'bounce'
+      ? (String(input.type || '').toLowerCase() === 'bounce'
+          ? 'hard'
+          : String(input.type || '').toLowerCase() === 'blocked'
+            ? 'soft'
+            : 'unknown')
+      : null,
     timestamp: Number.isFinite(timestamp) && timestamp > 0 ? timestamp : null,
     email,
     tenantId,
