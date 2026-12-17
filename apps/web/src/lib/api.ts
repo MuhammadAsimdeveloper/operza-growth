@@ -135,6 +135,19 @@ export const api = {
     getSubmissions: (formId?: string) =>
       request<{ submissions: any[] }>(formId ? `/api/forms/${formId}/submissions` : '/api/forms/submissions'),
   },
+  events: {
+    list: () => request<{ events: any[]; persistence?: { mode: string; available: boolean } }>('/api/events'),
+    create: (data: any) => request<{ event: any }>('/api/events', { method: 'POST', body: JSON.stringify(data) }),
+    get: (id: string) => request<{ event: any }>(`/api/events/${encodeURIComponent(id)}`),
+    publish: (id: string) => request<{ event: any }>(`/api/events/${encodeURIComponent(id)}/publish`, { method: 'POST', body: '{}' }),
+    cancel: (id: string) => request<{ event: any }>(`/api/events/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: '{}' }),
+    attendees: (id: string) => request<{ attendees: any[] }>(`/api/events/${encodeURIComponent(id)}/attendees`),
+    checkIn: (id: string, data: { registrationId?: string; ticketCode?: string }) =>
+      request<{ success: boolean; attendee: any }>(`/api/events/${encodeURIComponent(id)}/check-in`, { method: 'POST', body: JSON.stringify(data) }),
+    getPublic: (slug: string) => request<{ event: any }>(`/api/events/public/${encodeURIComponent(slug)}`),
+    registerPublic: (slug: string, data: any) =>
+      request<any>(`/api/events/public/${encodeURIComponent(slug)}/register`, { method: 'POST', body: JSON.stringify(data) }),
+  },
   calendars: {
     getPublic: (idOrSlug: string, date?: string) =>
       request(`/api/calendars/public/${idOrSlug}${date ? `?date=${encodeURIComponent(date)}` : ''}`),
