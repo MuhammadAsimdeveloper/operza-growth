@@ -144,6 +144,8 @@ export const api = {
     attendees: (id: string) => request<{ attendees: any[] }>(`/api/events/${encodeURIComponent(id)}/attendees`),
     checkIn: (id: string, data: { registrationId?: string; ticketCode?: string }) =>
       request<{ success: boolean; attendee: any }>(`/api/events/${encodeURIComponent(id)}/check-in`, { method: 'POST', body: JSON.stringify(data) }),
+    cancelAttendee: (eventId: string, registrationId: string) =>
+      request<{ success: boolean; attendee: any }>(`/api/events/${encodeURIComponent(eventId)}/attendees/${encodeURIComponent(registrationId)}/cancel`, { method: 'POST', body: '{}' }),
     getPublic: (slug: string) => request<{ event: any }>(`/api/events/public/${encodeURIComponent(slug)}`),
     registerPublic: (slug: string, data: any, idempotencyKey?: string) =>
       request<any>(`/api/events/public/${encodeURIComponent(slug)}/register`, {
