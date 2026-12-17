@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Icon } from '../components/Icon';
 import { Modal } from '../components/Modal';
 import { Badge, EmptyState } from '../components/ui';
@@ -78,7 +78,7 @@ export default function Events() {
   const [description, setDescription] = useState('');
   const [startsAt, setStartsAt] = useState(() => localInputValue(new Date(Date.now() + 7 * 86_400_000)));
   const [endsAt, setEndsAt] = useState(() => localInputValue(new Date(Date.now() + 7 * 86_400_000 + 3_600_000)));
-  const [timezone, setTimezone] = useState('Asia/Karachi');
+  const [timezone, setTimezone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
   const [venueName, setVenueName] = useState('');
   const [venueAddress, setVenueAddress] = useState('');
   const [onlineUrl, setOnlineUrl] = useState('');
@@ -148,7 +148,7 @@ export default function Events() {
     setEndsAt(localInputValue(new Date(start.getTime() + 3_600_000)));
   };
 
-  const createEvent = async (event: React.FormEvent) => {
+  const createEvent = async (event: FormEvent) => {
     event.preventDefault();
     if (saving) return;
     setSaving(true);
