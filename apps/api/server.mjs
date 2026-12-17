@@ -67,6 +67,7 @@ import { handleSites2Routes } from './routes/sites2.mjs';
 import { handleMarketplace2Routes } from './routes/marketplace2.mjs';
 import { handlePortal2Routes } from './routes/portal2.mjs';
 import { handleSupport2Routes } from './routes/support2.mjs';
+import { handleEventsRoutes } from './routes/events.mjs';
 import { handlePipelinesRoutes } from './routes/pipelines.mjs';
 import { createAiPlatformRoutes } from './routes/ai.mjs';
 import { createDomainsRoutes } from './routes/domains.mjs';
@@ -7956,6 +7957,7 @@ const server = createServer(async (req, res) => {
       toolRegistry: aiToolRegistry
     };
 
+    if (await handleEventsRoutes(req, res, v2RouteContext)) return;
     if (await handleWorkflows2Routes(req, res, v2RouteContext)) return;
     if (await handleAnalytics2Routes(req, res, v2RouteContext)) return;
     if (await handleEngagement2Routes({ req, res, pathname, method, ctx: v2RouteContext })) return;
