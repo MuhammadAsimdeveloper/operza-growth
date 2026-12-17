@@ -58,6 +58,7 @@ import { handleOpportunitiesRoutes } from './routes/opportunities.mjs';
 import { handleSchedulingRoutes } from './routes/scheduling.mjs';
 import { handleWorkflowsRoutes } from './routes/workflows.mjs';
 import { handleIntegrations2Routes } from './routes/integrations2.mjs';
+import { handleAi2Routes } from './routes/ai2.mjs';
 import { handlePipelinesRoutes } from './routes/pipelines.mjs';
 import { createAiPlatformRoutes } from './routes/ai.mjs';
 import { createDomainsRoutes } from './routes/domains.mjs';
@@ -7863,6 +7864,10 @@ const server = createServer(async (req, res) => {
     };
 
     if (await handleIntegrations2Routes(req, res, { method, pathname, url, actor, agency, activeLocation, pgPool, readBody, sendJson, auditLog })) {
+      return;
+    }
+
+    if (await handleAi2Routes(req, res, { method, pathname, actor, agency, activeLocation, pgPool, readBody, sendJson, auditLog })) {
       return;
     }
 
