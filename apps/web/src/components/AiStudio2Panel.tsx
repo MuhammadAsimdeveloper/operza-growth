@@ -108,6 +108,11 @@ export function AiStudio2Panel() {
   const [createError, setCreateError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [draft, setDraft] = useState<AgentDraft>(INITIAL_DRAFT);
+  const [selectedAgentId, setSelectedAgentId] = useState('');
+  const [agentPrompt, setAgentPrompt] = useState('');
+  const [runningAgent, setRunningAgent] = useState(false);
+  const [agentRunError, setAgentRunError] = useState<string | null>(null);
+  const [agentRunResult, setAgentRunResult] = useState<any>(null);
 
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [memoryKey, setMemoryKey] = useState('');
@@ -149,6 +154,7 @@ export function AiStudio2Panel() {
   const persistence = agentsQuery.data?.persistence ?? runsQuery.data?.persistence ?? memoriesQuery.data?.persistence;
   const storageUnavailable = persistence?.available === false;
   const selectedModel = models.find((model) => model.modelId === draft.modelId);
+  const selectedAgent = agents.find((agent) => agent.id === selectedAgentId) || null;
 
   const updateDraft = (patch: Partial<AgentDraft>) => {
     setDraft((current) => ({ ...current, ...patch }));
@@ -223,6 +229,28 @@ export function AiStudio2Panel() {
       setMemoryError(errorMessage(error));
     } finally {
       setSavingMemory(false);
+    }
+  };
+
+  const handleRunAgent = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!selectedAgent || !agentPrompt.trim() || runningAgent) return;
+    setRunningAgent(true);
+    setAgentRunError(null);
+    setAgentRunResult(null);
+    try {
+      const result = await request<any>(`/api/ai/v2/agents/${encodeURIComponent(selectedAgent.id)}/run`, {
+        method: 'POST',
+        body: JSON.stringify({
+          messages: [{ role: 'user', content: agentPrompt.trim() }]
+        })
+      });
+      setAgentRunResult(result);
+      await queryClient.invalidateQueries({ queryKey: ['ai', 'v2', 'runs'] });
+    } catch (error) {
+      setAgentRunError(errorMessage(error));
+    } finally {
+      setRunningAgent(false);
     }
   };
 
@@ -426,6 +454,67 @@ export function AiStudio2Panel() {
             </div>
           )}
 
+          <form className="ai-studio__editor ai-studio__run-agent" onSubmit={handleRunAgent}>
+            <div className="ai-studio__section-head">
+              <div><h3>Run a workspace agent</h3><p>Send a task to a saved agent. Tool use is bounded by its saved allowlist and server-side permissions.</p></div>
+              <Badge tone="blue">Live bounded execution</Badge>
+            </div>
+            <div className="ai-studio__form-grid">
+              <label className="field">
+                <span>Agent</span>
+                <select className="select" value={selectedAgentId}
+                  onChange={(event) => { setSelectedAgentId(event.target.value); setAgentRunResult(null); }}>
+                  <option value="">Choose a saved agent</option>
+                  {agents.map((agent) => (
+                    <option key={agent.id} value={agent.id} disabled={agent.status !== 'active'}>
+                      {agent.name} · {agent.status}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field ai-studio__field-wide">
+                <span>Task or instruction</span>
+                <textarea className="textarea" rows={3} maxLength={16000} required
+                  value={agentPrompt} onChange={(event) => setAgentPrompt(event.target.value)}
+                  placeholder="For example: Search the contacts for Jane Doe and summarise the matching records." />
+              </label>
+            </div>
+            <div className="ai-studio__actions">
+              <span className="ai-studio__muted">
+                {selectedAgent ? `${parseAllowedTools(selectedAgent.allowed_tools).length} permitted tools · ${selectedAgent.max_steps} steps maximum` : 'Select an active saved agent to run a task.'}
+              </span>
+              <button type="submit" className="btn btn--primary"
+                disabled={!selectedAgent || !agentPrompt.trim() || runningAgent || storageUnavailable}>
+                {runningAgent ? 'Running agent…' : 'Run agent'}
+              </button>
+            </div>
+            {agentRunError && <div className="callout callout--danger" role="alert">{agentRunError}</div>}
+            {agentRunResult?.result && (
+              <div className="ai-studio__run-result" role="status">
+                <div className="ai-studio__agent-top">
+                  <strong>Agent response</strong>
+                  <Badge tone={agentRunResult.result.status === 'completed' ? 'green' : agentRunResult.result.status === 'awaiting_approval' ? 'amber' : 'default'}>
+                    {agentRunResult.result.status}
+                  </Badge>
+                </div>
+                <p>{agentRunResult.result.content || agentRunResult.result.message || 'The run completed without a text response.'}</p>
+                {(agentRunResult.result.toolCalls || []).length > 0 && (
+                  <div className="ai-studio__run-list">
+                    {agentRunResult.result.toolCalls.map((call: any, index: number) => (
+                      <div className="ai-studio__run" key={call.toolId + '-' + index}>
+                        <div><strong>{call.toolId}</strong><div className="ai-studio__muted">{call.code || call.message || 'Tool execution recorded'}</div></div>
+                        <Badge tone={call.status === 'executed' ? 'green' : call.status === 'proposal_required' ? 'amber' : 'red'}>{call.status}</Badge>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {agentRunResult.result.status === 'awaiting_approval' && (
+                  <div className="callout callout--warn">One or more actions are waiting for a separate human approval. They have not been executed.</div>
+                )}
+              </div>
+            )}
+          </form>
+
           <div className="ai-studio__section-head ai-studio__section-head--spaced">
             <div><h3>Specialist starting points</h3><p>Templates seed instructions only. Review tools and permissions before saving.</p></div>
           </div>
@@ -475,7 +564,7 @@ export function AiStudio2Panel() {
       {tab === 'runs' && (
         <div className="ai-studio__content">
           <div className="callout callout--info">
-            Run records currently represent validated agent plans stored by the API. This screen does not claim those plans have executed tools or completed an autonomous task.
+            This history includes bounded execution records and older plan-only records. Inspect each status and tool trace; a validated plan is not proof that its actions executed.
           </div>
           {runsQuery.isError ? (
             <div className="callout callout--danger">Run history could not be loaded.</div>
@@ -487,7 +576,7 @@ export function AiStudio2Panel() {
                 <article className="ai-studio__run" key={run.id}>
                   <div>
                     <strong>{run.model}</strong>
-                    <div className="ai-studio__muted">{dateLabel(run.created_at)} · {run.steps_count} planned steps</div>
+                    <div className="ai-studio__muted">{dateLabel(run.created_at)} · {run.steps_count} execution steps</div>
                     {run.error_code && <div className="ai-studio__muted">Error: {run.error_code}</div>}
                   </div>
                   <div className="ai-studio__run-meta">
