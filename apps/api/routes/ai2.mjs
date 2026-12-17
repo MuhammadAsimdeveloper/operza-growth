@@ -124,12 +124,19 @@ export async function handleAi2Routes(req, res, ctx) {
         );
         return result.rows;
       });
-      sendJson(res, 200, { voiceAgents: agents, channels: {
-        web: Boolean(ctx.voiceChannelAdapters?.web?.available),
-        phone: Boolean(ctx.voiceChannelAdapters?.phone?.available),
-        sip: Boolean(ctx.voiceChannelAdapters?.sip?.available),
-        whatsapp: Boolean(ctx.voiceChannelAdapters?.whatsapp?.available)
-      } });
+      const gatewayModels = ctx.aiProviderGateway?.listModels?.() || [];
+      sendJson(res, 200, {
+        voiceAgents: agents,
+        audioModels: gatewayModels.filter(item =>
+          item.capabilities?.audioInput || item.capabilities?.audioOutput
+        ),
+        channels: {
+          web: Boolean(ctx.voiceChannelAdapters?.web?.available),
+          phone: Boolean(ctx.voiceChannelAdapters?.phone?.available),
+          sip: Boolean(ctx.voiceChannelAdapters?.sip?.available),
+          whatsapp: Boolean(ctx.voiceChannelAdapters?.whatsapp?.available)
+        }
+      });
       return true;
     }
 
