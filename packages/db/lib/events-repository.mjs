@@ -180,16 +180,22 @@ export function createEventsRepository() {
       );
       if (!result.rows[0]) return null;
       if (status === 'published') {
-        await tx.query(
+        const publicIndex = await tx.query(
           `INSERT INTO event_public_index (slug, agency_id, location_id, event_id)
            VALUES ($1, $2, $3, $4)
-           ON CONFLICT (slug) DO UPDATE SET
-             agency_id = EXCLUDED.agency_id,
-             location_id = EXCLUDED.location_id,
-             event_id = EXCLUDED.event_id,
-             published_at = now()`,
+           ON CONFLICT (slug) DO NOTHING
+           RETURNING event_id`,
           [result.rows[0].slug, tx.agencyId, tx.locationId, eventId]
         );
+        if (!publicIndex.rows.length) {
+          const existing = await tx.query(
+            'SELECT event_id FROM event_public_index WHERE slug = $1 LIMIT 1',
+            [result.rows[0].slug]
+          );
+          if (existing.rows[0]?.event_id !== eventId) {
+            throw Object.assign(new Error('This public event URL is already in use.'), { code: 'EVENT_SLUG_TAKEN' });
+          }
+        }
       } else {
         await tx.query(
           'DELETE FROM event_public_index WHERE agency_id = $1 AND location_id = $2 AND event_id = $3',
@@ -327,7 +333,7 @@ export function createEventsRepository() {
          SET status = 'checked_in', checked_in_at = now()
          WHERE agency_id = $1 AND location_id = $2 AND event_id = $3
            AND status = 'registered'
-           AND (($4::uuid IS NOT NULL AND id = $4::uuid) OR ($5::text IS NOT NULL AND ticket_code = $5::text))
+           AND (($4::text IS NOT NULL AND id::text = $4::text) OR ($5::text IS NOT NULL AND ticket_code = $5::text))
          RETURNING *`,
         [tx.agencyId, tx.locationId, eventId, registrationId, ticketCode]
       );
@@ -335,7 +341,7 @@ export function createEventsRepository() {
         const exists = await tx.query(
           `SELECT status FROM event_registrations
            WHERE agency_id = $1 AND location_id = $2 AND event_id = $3
-             AND (($4::uuid IS NOT NULL AND id = $4::uuid) OR ($5::text IS NOT NULL AND ticket_code = $5::text))
+             AND (($4::text IS NOT NULL AND id::text = $4::text) OR ($5::text IS NOT NULL AND ticket_code = $5::text))
            LIMIT 1`,
           [tx.agencyId, tx.locationId, eventId, registrationId, ticketCode]
         );
