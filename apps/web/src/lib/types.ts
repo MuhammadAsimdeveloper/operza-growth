@@ -256,6 +256,8 @@ export interface SocialPost {
   scheduledAt: string;
   likes: number;
   comments: number;
+  imageUrl?: string;
+  link?: string;
 }
 
 export type PageTheme = 'gradient' | 'plain' | 'dark';
