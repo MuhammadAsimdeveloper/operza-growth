@@ -201,6 +201,7 @@ export function AiStudio2Panel() {
   });
   const voiceAgentsQuery = useQuery<{
     voiceAgents?: any[];
+    textModels?: Array<{ id: string; provider: string; available: boolean; providerStatus: string; capabilities?: Record<string, boolean> }>;
     audioModels?: Array<{ id: string; provider: string; available: boolean; providerStatus: string; capabilities?: Record<string, boolean> }>;
     channels?: Record<string, boolean>;
   }>({
@@ -214,8 +215,8 @@ export function AiStudio2Panel() {
   const runs = runsQuery.data?.runs ?? [];
   const memories = memoriesQuery.data?.memories ?? [];
   const voiceAgents = voiceAgentsQuery.data?.voiceAgents ?? [];
-  const audioModels = voiceAgentsQuery.data?.audioModels ?? [];
-  const availableVoiceModels = audioModels.filter((model) => model.available && model.capabilities?.textGeneration);
+  const voiceTextModels = voiceAgentsQuery.data?.textModels ?? [];
+  const availableVoiceModels = voiceTextModels.filter((model) => model.available && model.capabilities?.textGeneration);
   const selectedVoiceModel = availableVoiceModels.find((model) => model.provider + '|' + model.id === voiceModelKey) || availableVoiceModels[0] || null;
   const governance = governanceQuery.data?.governance || null;
   const persistence = agentsQuery.data?.persistence ?? runsQuery.data?.persistence ?? memoriesQuery.data?.persistence ?? governanceQuery.data?.persistence;
@@ -969,7 +970,7 @@ export function AiStudio2Panel() {
             <div className="ai-studio__editor-head">
               <div>
                 <h3>Create a Voice Agent</h3>
-                <p>Text simulation is available only when a real text-generation adapter is configured. It is not an audio call.</p>
+                <p>Choose any executable text model for a draft and text simulation. Live voice activation separately requires a verified audio model and channel transport.</p>
               </div>
             </div>
             <div className="ai-studio__form-grid">
