@@ -384,7 +384,9 @@ export async function handleAi2Routes(req, res, ctx) {
           maxSteps: body?.maxSteps ?? agent.max_steps,
           maxTokensPerRun: body?.maxTokensPerRun ?? agent.max_tokens_per_run,
           allowedTools: requestedTools,
-          knowledgeBaseIds: body?.knowledgeBaseIds ?? parseJson(agent.knowledge_base_ids, []),
+          // Knowledge sources are tenant-owned references. This endpoint preserves
+          // the active agent's current references and never trusts browser-supplied IDs.
+          knowledgeBaseIds: parseJson(agent.knowledge_base_ids, []),
           guardrails: body?.guardrails ?? parseJson(agent.guardrails, {}),
           status: body?.status ?? agent.status,
           updatedBy: tenantCtx.actorId
