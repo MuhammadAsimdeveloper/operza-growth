@@ -39,11 +39,33 @@ export default function PublicForm() {
   const [quizResult, setQuizResult] = useState<QuizResult | null>(null);
   const [error, setError] = useState('');
 
-  const visibleFields = (form?.fields || []).filter((field) => {
-    if (!field.showIf) return true;
-    const dependency = (form?.fields || []).find((item) => item.id === field.showIf?.fieldId);
-    return Boolean(dependency && answers[dependency.id] === field.showIf.equals);
-  });
+  const visibleFields = (() => {
+    const fields = form?.fields || [];
+    const byId = new Map(fields.map((field) => [field.id, field]));
+    const cache = new Map<string, boolean>();
+    const isVisible = (fieldId: string, visiting = new Set<string>()): boolean => {
+      if (cache.has(fieldId)) return cache.get(fieldId)!;
+      const field = byId.get(fieldId);
+      if (!field) return false;
+      if (!field.showIf) {
+        cache.set(fieldId, true);
+        return true;
+      }
+      if (visiting.has(fieldId)) return false;
+      const next = new Set(visiting);
+      next.add(fieldId);
+      const parent = byId.get(field.showIf.fieldId);
+      const visible = Boolean(
+        parent &&
+        parent.type === 'select' &&
+        isVisible(parent.id, next) &&
+        String(answers[parent.id] ?? '') === String(field.showIf.equals)
+      );
+      cache.set(fieldId, visible);
+      return visible;
+    };
+    return fields.filter((field) => isVisible(field.id));
+  })();
   const liveScore = visibleFields.reduce((sum, field) => {
     const value = field.points?.[String(answers[field.id] ?? '')];
     return sum + (Number.isFinite(value) ? Number(value) : 0);
