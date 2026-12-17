@@ -354,6 +354,23 @@ export interface FormField {
   showIf?: FieldCondition;
   /** Survey points keyed by option label; ignored by non-select fields. */
   points?: Record<string, number>;
+  /** Quiz category used for category-level score reporting. */
+  scoreCategoryId?: string;
+}
+
+export interface FormScoringCategory {
+  id: ID;
+  name: string;
+}
+
+export interface FormResultTier {
+  id: ID;
+  name: string;
+  minPercentage: number;
+  maxPercentage: number;
+  message?: string;
+  ctaLabel?: string;
+  ctaUrl?: string;
 }
 
 export interface FormCompletion {
@@ -363,6 +380,8 @@ export interface FormCompletion {
   redirectUrl?: string;
   /** At or above this score the response is a pass. */
   passingScore?: number;
+  /** Optional percentage bands displayed as a respondent result tier. */
+  resultTiers?: FormResultTier[];
 }
 
 export interface FormDef {
@@ -374,6 +393,7 @@ export interface FormDef {
   submissions: number;
   fields: FormField[];
   completion?: FormCompletion;
+  scoringCategories?: FormScoringCategory[];
 }
 
 export type WorkflowTriggerKind =
