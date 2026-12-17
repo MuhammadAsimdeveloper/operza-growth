@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { request } from '../lib/api';
 import { Badge, EmptyState } from './ui';
@@ -129,6 +129,9 @@ export function AiStudio2Panel() {
   const [runningAgent, setRunningAgent] = useState(false);
   const [agentRunError, setAgentRunError] = useState<string | null>(null);
   const [agentRunResult, setAgentRunResult] = useState<any>(null);
+  const [transferBusy, setTransferBusy] = useState(false);
+  const [transferError, setTransferError] = useState<string | null>(null);
+  const [versionAgentId, setVersionAgentId] = useState('');
   const [selectedRunId, setSelectedRunId] = useState('');
 
   const [memoryOpen, setMemoryOpen] = useState(false);
@@ -164,6 +167,11 @@ export function AiStudio2Panel() {
   const runsQuery = useQuery<{ runs?: RunRow[]; persistence?: PersistenceState }>({
     queryKey: ['ai', 'v2', 'runs'],
     queryFn: () => request('/api/ai/v2/runs')
+  });
+  const versionsQuery = useQuery<{ versions?: Array<{ id: string; version: number; configuration: Record<string, unknown>; created_at: string }> }>({
+    queryKey: ['ai', 'v2', 'agents', versionAgentId, 'versions'],
+    queryFn: () => request('/api/ai/v2/agents/' + encodeURIComponent(versionAgentId) + '/versions'),
+    enabled: Boolean(versionAgentId)
   });
   const runDetailQuery = useQuery<any>({
     queryKey: ['ai', 'v2', 'runs', selectedRunId],
@@ -238,6 +246,54 @@ export function AiStudio2Panel() {
       setCreateError(errorMessage(error));
     } finally {
       setSavingAgent(false);
+    }
+  };
+
+  const handleExportAgent = async (agentId: string) => {
+    setTransferBusy(true);
+    setTransferError(null);
+    try {
+      const response = await request<{ bundle: Record<string, unknown> }>(
+        '/api/ai/v2/agents/' + encodeURIComponent(agentId) + '/export'
+      );
+      const blob = new Blob([JSON.stringify(response.bundle, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = 'operza-agent-' + agentId + '.json';
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+      setNotice('Agent configuration exported. Workspace IDs, knowledge-source IDs and credentials are excluded.');
+    } catch (error) {
+      setTransferError(errorMessage(error));
+    } finally {
+      setTransferBusy(false);
+    }
+  };
+
+  const handleImportAgent = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setTransferBusy(true);
+    setTransferError(null);
+    setNotice(null);
+    try {
+      if (file.size > 131_072) throw new Error('Agent bundle must be 128 KB or smaller.');
+      const bundle = JSON.parse(await file.text());
+      const saved = await request<{ agent?: { id: string; status: string } }>('/api/ai/v2/agents/import', {
+        method: 'POST',
+        body: JSON.stringify({ bundle })
+      });
+      await queryClient.invalidateQueries({ queryKey: ['ai', 'v2', 'agents'] });
+      setNotice('Agent imported as a draft. Review its model, tools and workspace knowledge before activation.');
+      if (saved.agent?.id) setVersionAgentId(saved.agent.id);
+    } catch (error) {
+      setTransferError(error instanceof SyntaxError ? 'The selected file is not valid JSON.' : errorMessage(error));
+    } finally {
+      setTransferBusy(false);
+      event.target.value = '';
     }
   };
 
@@ -495,8 +551,22 @@ export function AiStudio2Panel() {
 
           <div className="ai-studio__section-head">
             <div><h3>Workspace agents</h3><p>Saved agent records in the active agency and location.</p></div>
-            {agentsQuery.isLoading && <Badge>Loading…</Badge>}
+            <div className="row" style={{ gap: 8 }}>
+              <label className="btn btn--secondary btn--sm" style={{ position: 'relative', overflow: 'hidden' }}>
+                {transferBusy ? 'Working…' : 'Import JSON'}
+                <input
+                  type="file"
+                  accept=".json,application/json"
+                  aria-label="Import agent bundle"
+                  disabled={transferBusy || storageUnavailable}
+                  onChange={(event) => void handleImportAgent(event)}
+                  style={{ position: 'absolute', inset: 0, opacity: 0, cursor: 'pointer' }}
+                />
+              </label>
+              {agentsQuery.isLoading && <Badge>Loading…</Badge>}
+            </div>
           </div>
+          {transferError && <div className="callout callout--danger" role="alert">{transferError}</div>}
           {agentsQuery.isError ? (
             <div className="callout callout--danger">Could not load agent records. Check the API connection and refresh.</div>
           ) : agents.length === 0 ? (
@@ -522,6 +592,25 @@ export function AiStudio2Panel() {
                         : <span className="ai-studio__muted">No tool allowlist recorded</span>}
                     </div>
                     <div className="ai-studio__muted">Created {dateLabel(agent.created_at)}</div>
+                    <div className="row" style={{ gap: 8, marginTop: 10 }}>
+                      <button type="button" className="btn btn--sm" disabled={transferBusy} onClick={() => void handleExportAgent(agent.id)}>Export</button>
+                      <button type="button" className="btn btn--sm" onClick={() => setVersionAgentId((current) => current === agent.id ? '' : agent.id)}>
+                        {versionAgentId === agent.id ? 'Hide versions' : 'Versions'}
+                      </button>
+                    </div>
+                    {versionAgentId === agent.id && (
+                      <div className="stack" style={{ gap: 8, marginTop: 10 }}>
+                        <strong>Configuration history</strong>
+                        {versionsQuery.isLoading ? <span className="ai-studio__muted">Loading versions…</span> : null}
+                        {versionsQuery.isError ? <span className="ai-studio__muted">Version history is unavailable.</span> : null}
+                        {(versionsQuery.data?.versions || []).map((version) => (
+                          <div className="row row--between" key={version.id}>
+                            <span>Version {version.version}</span>
+                            <span className="ai-studio__muted">{dateLabel(version.created_at)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </article>
                 );
               })}
