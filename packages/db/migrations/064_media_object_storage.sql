@@ -51,12 +51,8 @@ CREATE POLICY media_public_index_tenant_write ON media_public_index
     AND location_id = nullif(current_setting('app.location_id', true), '')::uuid
   );
 
--- Backfill public lookup entries if the media table already contains records.
-INSERT INTO media_public_index (asset_id, agency_id, location_id)
-SELECT id, agency_id, location_id
-FROM media_assets
-WHERE publicly_accessible = true
-ON CONFLICT (asset_id) DO NOTHING;
+-- media_assets is introduced by this migration; new public entries are inserted
+-- transactionally by the upload endpoint after both metadata rows are written.
 
 CREATE INDEX IF NOT EXISTS media_assets_folder_idx
   ON media_assets (agency_id, location_id, folder, created_at DESC);
