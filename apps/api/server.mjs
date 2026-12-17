@@ -7212,6 +7212,49 @@ const server = createServer(async (req, res) => {
       return sendJson(res, 200, { success: true, course });
     }
 
+    // Tenant-scoped Media Library metadata
+    if (method === 'GET' && pathname === '/api/media') {
+      if (pgPool) {
+        const assets = await runInTenantTx(pgPool, {
+          agencyId: agency.id,
+          locationId: activeLocation.id,
+          actorId: actor?.user?.id || actor?.id || 'system'
+        }, async tx => {
+          const result = await tx.query(
+            `SELECT id, agency_id, location_id, name, kind, folder, mime_type,
+                    size_bytes, sha256, storage_provider, scan_status,
+                    publicly_accessible, created_at
+             FROM media_assets
+             WHERE agency_id=$1 AND location_id=$2
+             ORDER BY created_at DESC
+             LIMIT 500`,
+            [tx.agencyId, tx.locationId]
+          );
+          return result.rows.map(row => ({
+            id: row.id,
+            agencyId: row.agency_id,
+            locationId: row.location_id,
+            name: row.name,
+            kind: row.kind,
+            folder: row.folder,
+            mimeType: row.mime_type,
+            sizeKb: Math.max(1, Math.ceil(Number(row.size_bytes || 0) / 1024)),
+            sha256: row.sha256,
+            storageProvider: row.storage_provider,
+            scanStatus: row.scan_status,
+            publiclyAccessible: row.publicly_accessible,
+            url: `/api/media/file/${row.id}`,
+            uploadedAt: row.created_at
+          }));
+        });
+        return sendJson(res, 200, { assets, persistence: { mode: 'postgres', available: true } });
+      }
+      const assets = (state.records.media || []).filter(item =>
+        item.agencyId === agency.id && item.locationId === activeLocation.id
+      );
+      return sendJson(res, 200, { assets, persistence: { mode: 'json', available: false } });
+    }
+
     // Upload Media Asset
     if (method === 'POST' && pathname === '/api/media/upload') {
       const body = await readBody(req);
