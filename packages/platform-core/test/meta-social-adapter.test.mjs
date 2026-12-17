@@ -96,3 +96,39 @@ test('Meta Social adapter rejects unsupported networks and unsafe Instagram medi
   assert.equal(unsafe.ok, false);
   assert.equal(unsafe.code, 'INVALID_INSTAGRAM_IMAGE_URL');
 });
+
+test('Meta social adapter marks ambiguous provider-side publish failures as indeterminate', async () => {
+  const facebook = await metaSocialAdapter.dispatch({
+    secret: 'a'.repeat(40),
+    config: { pageId: '123456789012345' },
+    payload: { platform: 'facebook', body: 'Potentially accepted post' },
+    fetchFn: async () => ({
+      ok: false,
+      status: 500,
+      async json() { return { error: { message: 'Internal provider error' } }; }
+    })
+  });
+  assert.equal(facebook.ok, false);
+  assert.equal(facebook.indeterminate, true);
+  assert.equal(facebook.code, 'META_FACEBOOK_PUBLISH_FAILED');
+
+  let calls = 0;
+  const instagram = await metaSocialAdapter.dispatch({
+    secret: 'a'.repeat(40),
+    config: { instagramBusinessId: '987654321012345' },
+    payload: {
+      platform: 'instagram',
+      body: 'Potentially accepted post',
+      imageUrl: 'https://cdn.example.com/post.jpg'
+    },
+    fetchFn: async () => {
+      calls += 1;
+      return calls === 1
+        ? { ok: true, status: 200, async json() { return { id: 'container-1' }; } }
+        : { ok: false, status: 503, async json() { return { error: { message: 'Unavailable' } }; } };
+    }
+  });
+  assert.equal(instagram.ok, false);
+  assert.equal(instagram.indeterminate, true);
+  assert.equal(instagram.code, 'META_INSTAGRAM_PUBLISH_FAILED');
+});
