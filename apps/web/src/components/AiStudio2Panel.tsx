@@ -86,10 +86,11 @@ interface AgentDraft {
   maxTokensPerRun: number;
   allowedTools: string[];
 }
-type StudioTab = 'agents' | 'models' | 'runs' | 'memory' | 'evals';
+type StudioTab = 'agents' | 'models' | 'runs' | 'voice' | 'memory' | 'evals';
 
 const TABS: Array<{ id: StudioTab; label: string }> = [
   { id: 'agents', label: 'Agents & Templates' },
+  { id: 'voice', label: 'Voice Agents' },
   { id: 'models', label: 'Model Gateway' },
   { id: 'runs', label: 'Run History' },
   { id: 'memory', label: 'Memory' },
@@ -134,6 +135,17 @@ export function AiStudio2Panel() {
   const [versionAgentId, setVersionAgentId] = useState('');
   const [selectedRunId, setSelectedRunId] = useState('');
   const [pendingApprovalIds, setPendingApprovalIds] = useState<string[]>([]);
+  const [voiceName, setVoiceName] = useState('Website Voice Assistant');
+  const [voiceDescription, setVoiceDescription] = useState('Answers website visitor questions and hands off complex requests.');
+  const [voicePrompt, setVoicePrompt] = useState('You are a helpful voice assistant. Be concise, answer only from approved workspace information, and transfer complex requests to a human.');
+  const [voiceModelKey, setVoiceModelKey] = useState('');
+  const [voiceChannel, setVoiceChannel] = useState<'web' | 'phone' | 'sip' | 'whatsapp'>('web');
+  const [voiceLanguage, setVoiceLanguage] = useState('en');
+  const [voiceTestPrompt, setVoiceTestPrompt] = useState('A visitor asks about pricing and wants to speak to a person.');
+  const [voiceBusy, setVoiceBusy] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+  const [voiceTestResult, setVoiceTestResult] = useState<any>(null);
 
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [memoryKey, setMemoryKey] = useState('');
@@ -187,11 +199,24 @@ export function AiStudio2Panel() {
     queryKey: ['ai', 'v2', 'memories'],
     queryFn: () => request('/api/ai/v2/memories')
   });
+  const voiceAgentsQuery = useQuery<{
+    voiceAgents?: any[];
+    audioModels?: Array<{ id: string; provider: string; available: boolean; providerStatus: string; capabilities?: Record<string, boolean> }>;
+    channels?: Record<string, boolean>;
+  }>({
+    queryKey: ['ai', 'v2', 'voice-agents'],
+    queryFn: () => request('/api/ai/v2/voice-agents'),
+    enabled: tab === 'voice'
+  });
 
   const models = modelsQuery.data?.models ?? [];
   const agents = agentsQuery.data?.agents ?? [];
   const runs = runsQuery.data?.runs ?? [];
   const memories = memoriesQuery.data?.memories ?? [];
+  const voiceAgents = voiceAgentsQuery.data?.voiceAgents ?? [];
+  const audioModels = voiceAgentsQuery.data?.audioModels ?? [];
+  const availableVoiceModels = audioModels.filter((model) => model.available && model.capabilities?.textGeneration);
+  const selectedVoiceModel = availableVoiceModels.find((model) => model.provider + '|' + model.id === voiceModelKey) || availableVoiceModels[0] || null;
   const governance = governanceQuery.data?.governance || null;
   const persistence = agentsQuery.data?.persistence ?? runsQuery.data?.persistence ?? memoriesQuery.data?.persistence ?? governanceQuery.data?.persistence;
 
@@ -371,6 +396,80 @@ export function AiStudio2Panel() {
       return result;
     } catch (error) {
       setAgentRunError(errorMessage(error));
+    }
+  };
+
+  const handleCreateVoiceAgent = async () => {
+    if (voiceBusy || !selectedVoiceModel || !voiceName.trim() || voicePrompt.trim().length < 1) return;
+    setVoiceBusy(true);
+    setVoiceError(null);
+    setVoiceNotice(null);
+    setVoiceTestResult(null);
+    try {
+      const result = await request<{ voiceAgent: any }>('/api/ai/v2/voice-agents', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: voiceName.trim(),
+          description: voiceDescription.trim(),
+          systemPrompt: voicePrompt.trim(),
+          provider: selectedVoiceModel.provider,
+          model: selectedVoiceModel.id,
+          voiceId: 'alloy',
+          language: voiceLanguage,
+          channel: voiceChannel,
+          status: 'draft',
+          allowedTools: [],
+          enabledFeatures: { transcription: true, recording: false, summaries: true },
+          handoffPolicy: { enabled: true, target: 'human_queue' }
+        })
+      });
+      await queryClient.invalidateQueries({ queryKey: ['ai', 'v2', 'voice-agents'] });
+      setVoiceNotice('Voice Agent saved as a draft. Run the text simulation, then connect and verify a real speech and channel provider before activation.');
+      if (result.voiceAgent?.id) setVoiceNotice('Voice Agent ' + result.voiceAgent.name + ' was saved as draft version ' + result.voiceAgent.version + '.');
+    } catch (error) {
+      setVoiceError(errorMessage(error));
+    } finally {
+      setVoiceBusy(false);
+    }
+  };
+
+  const handleVoiceTest = async (id: string) => {
+    if (voiceBusy) return;
+    setVoiceBusy(true);
+    setVoiceError(null);
+    setVoiceNotice(null);
+    setVoiceTestResult(null);
+    try {
+      const result = await request<any>('/api/ai/v2/voice-agents/' + encodeURIComponent(id) + '/test', {
+        method: 'POST',
+        body: JSON.stringify({ prompt: voiceTestPrompt })
+      });
+      setVoiceTestResult(result);
+      setVoiceNotice('Text simulation completed. This did not test microphone access, speech synthesis, a telephone call or channel delivery.');
+      await queryClient.invalidateQueries({ queryKey: ['ai', 'v2', 'usage'] });
+    } catch (error) {
+      setVoiceError(errorMessage(error));
+    } finally {
+      setVoiceBusy(false);
+    }
+  };
+
+  const handleVoiceActivate = async (id: string) => {
+    if (voiceBusy) return;
+    setVoiceBusy(true);
+    setVoiceError(null);
+    setVoiceNotice(null);
+    try {
+      await request('/api/ai/v2/voice-agents/' + encodeURIComponent(id) + '/activate', {
+        method: 'POST',
+        body: '{}'
+      });
+      await queryClient.invalidateQueries({ queryKey: ['ai', 'v2', 'voice-agents'] });
+      setVoiceNotice('Voice Agent activated with the verified provider and channel transport.');
+    } catch (error) {
+      setVoiceError(errorMessage(error));
+    } finally {
+      setVoiceBusy(false);
     }
   };
 
@@ -852,6 +951,132 @@ export function AiStudio2Panel() {
                 </div>
               ) : null}
             </section>
+          )}
+        </div>
+      )}
+
+      {tab === 'voice' && (
+        <div className="ai-studio__content">
+          <div className="ai-studio__section-head">
+            <div>
+              <h3>Voice Agents</h3>
+              <p>Configure the agent's instructions, voice, preferred model, channel and human handoff policy. New agents are drafts.</p>
+            </div>
+            <Badge tone="amber">Live transport not connected</Badge>
+          </div>
+
+          <div className="ai-studio__editor">
+            <div className="ai-studio__editor-head">
+              <div>
+                <h3>Create a Voice Agent</h3>
+                <p>Text simulation is available only when a real text-generation adapter is configured. It is not an audio call.</p>
+              </div>
+            </div>
+            <div className="ai-studio__form-grid">
+              <label className="field">
+                <span>Agent name</span>
+                <input className="input" maxLength={80} value={voiceName} onChange={(event) => setVoiceName(event.target.value)} />
+              </label>
+              <label className="field">
+                <span>Preferred model</span>
+                <select className="select" value={selectedVoiceModel ? selectedVoiceModel.provider + '|' + selectedVoiceModel.id : ''} onChange={(event) => setVoiceModelKey(event.target.value)} disabled={availableVoiceModels.length === 0}>
+                  {availableVoiceModels.length === 0 && <option value="">No available text model</option>}
+                  {availableVoiceModels.map((model) => (
+                    <option key={model.provider + ':' + model.id} value={model.provider + '|' + model.id}>
+                      {model.provider} · {model.id}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span>Channel</span>
+                <select className="select" value={voiceChannel} onChange={(event) => setVoiceChannel(event.target.value as 'web' | 'phone' | 'sip' | 'whatsapp')}>
+                  <option value="web">Website widget</option>
+                  <option value="phone">Phone</option>
+                  <option value="sip">SIP</option>
+                  <option value="whatsapp">WhatsApp</option>
+                </select>
+              </label>
+              <label className="field">
+                <span>Language tag</span>
+                <input className="input" maxLength={35} value={voiceLanguage} onChange={(event) => setVoiceLanguage(event.target.value)} placeholder="en, en-US, ur-PK…" />
+              </label>
+              <label className="field ai-studio__field-wide">
+                <span>Description</span>
+                <input className="input" maxLength={500} value={voiceDescription} onChange={(event) => setVoiceDescription(event.target.value)} />
+              </label>
+              <label className="field ai-studio__field-wide">
+                <span>System instructions</span>
+                <textarea className="textarea" rows={4} maxLength={20000} value={voicePrompt} onChange={(event) => setVoicePrompt(event.target.value)} />
+              </label>
+            </div>
+            <div className="ai-studio__actions">
+              <span className="ai-studio__muted">Voice: alloy · Recording disabled by default · Human handoff enabled</span>
+              <button type="button" className="btn btn--primary" disabled={voiceBusy || !selectedVoiceModel || !voiceName.trim() || !voicePrompt.trim()} onClick={() => void handleCreateVoiceAgent()}>
+                {voiceBusy ? 'Saving…' : 'Save Voice Agent draft'}
+              </button>
+            </div>
+          </div>
+
+          <div className="ai-studio__editor">
+            <div className="ai-studio__section-head">
+              <div><h3>Channel readiness</h3><p>Activation is blocked until a live audio-capable model and a real transport adapter are verified.</p></div>
+            </div>
+            <div className="ai-studio__summary">
+              {(['web', 'phone', 'sip', 'whatsapp'] as const).map((channel) => (
+                <span key={channel}>{channel.toUpperCase()}: {voiceAgentsQuery.data?.channels?.[channel] ? 'Connected' : 'Not connected'}</span>
+              ))}
+            </div>
+            {availableVoiceModels.length === 0 && (
+              <div className="callout callout--warn" role="status" style={{ marginTop: 10 }}>
+                No executable text-generation model is available for simulation. A configured API key alone is not enough; the server requires an actual provider adapter.
+              </div>
+            )}
+          </div>
+
+          {voiceError && <div className="callout callout--danger" role="alert">{voiceError}</div>}
+          {voiceNotice && <div className="callout callout--info" role="status">{voiceNotice}</div>}
+          {voiceTestResult && (
+            <section className="ai-studio__editor" aria-label="Voice Agent text test result">
+              <strong>Text-only simulation result</strong>
+              <p>{voiceTestResult.response}</p>
+              <div className="ai-studio__muted">{voiceTestResult.message}</div>
+            </section>
+          )}
+
+          <div className="ai-studio__section-head">
+            <div><h3>Saved Voice Agents</h3><p>Workspace-specific configurations, versioned and inactive until verified.</p></div>
+            {voiceAgentsQuery.isLoading && <Badge>Loading…</Badge>}
+          </div>
+          {voiceAgentsQuery.isError ? (
+            <div className="callout callout--danger" role="alert">Voice Agent configurations could not be loaded.</div>
+          ) : voiceAgents.length === 0 ? (
+            <EmptyState icon={<Icon name="mic" size={18} />} title="No Voice Agents yet" text="Create a draft above. Live audio and telephony activation will remain unavailable until providers are connected." />
+          ) : (
+            <div className="ai-studio__agent-list">
+              {voiceAgents.map((voiceAgent) => (
+                <article className="ai-studio__agent" key={voiceAgent.id}>
+                  <div className="ai-studio__agent-top">
+                    <strong>{voiceAgent.name}</strong>
+                    <Badge tone={voiceAgent.status === 'active' ? 'green' : voiceAgent.status === 'disabled' ? 'red' : 'amber'}>{voiceAgent.status}</Badge>
+                  </div>
+                  <div className="ai-studio__muted">
+                    {voiceAgent.provider} · {voiceAgent.model} · {voiceAgent.channel} · {voiceAgent.language} · Version {voiceAgent.version}
+                  </div>
+                  <p>{voiceAgent.description}</p>
+                  <div className="grid grid--2" style={{ marginTop: 10 }}>
+                    <label className="field">
+                      <span>Test prompt</span>
+                      <input className="input" value={voiceTestPrompt} maxLength={2000} onChange={(event) => setVoiceTestPrompt(event.target.value)} />
+                    </label>
+                    <div className="row" style={{ alignItems: 'end', gap: 8 }}>
+                      <button type="button" className="btn btn--secondary btn--sm" disabled={voiceBusy || !voiceTestPrompt.trim()} onClick={() => void handleVoiceTest(voiceAgent.id)}>Text test</button>
+                      <button type="button" className="btn btn--sm" disabled={voiceBusy || voiceAgent.status === 'active' || !voiceAgentsQuery.data?.channels?.[voiceAgent.channel]} onClick={() => void handleVoiceActivate(voiceAgent.id)}>Activate</button>
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
           )}
         </div>
       )}
