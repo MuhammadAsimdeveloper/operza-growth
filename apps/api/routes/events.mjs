@@ -63,11 +63,13 @@ export async function handleEventsRoutes(req, res, ctx) {
           const registration = await runInTenantTx(pgPool, tenantCtx, tx =>
             eventsRepo.registerAttendee(tx, scope.event_id, validation.value, idempotencyKey)
           );
-          broadcast?.('events.registration.created', {
-            eventId: scope.event_id,
-            registrationId: registration.registration.id,
-            status: registration.registration.status
-          });
+          if (!registration.deduplicated) {
+            broadcast?.('events.registration.created', {
+              eventId: scope.event_id,
+              registrationId: registration.registration.id,
+              status: registration.registration.status
+            });
+          }
           sendJson(res, registration.paymentRequired ? 202 : 201, {
             success: true,
             ...registration,
