@@ -303,6 +303,32 @@ export async function handleAi2Routes(req, res, ctx) {
     }
   }
 
+  const runDetailMatch = subPath.match(/^\\/runs\\/([a-zA-Z0-9_-]{1,120})$/);
+  if (method === 'GET' && runDetailMatch) {
+    if (!checkActorPermission(actor, 'ai:read', ['ai:agents:manage'])) {
+      sendJson(res, 403, { error: 'AI run inspection permission required', code: 'FORBIDDEN' });
+      return true;
+    }
+    if (!pgPool) {
+      sendJson(res, 503, { error: 'AI run inspection requires durable PostgreSQL storage.', code: 'AI_STUDIO_STORAGE_UNAVAILABLE' });
+      return true;
+    }
+    try {
+      const detail = await runInTenantTx(pgPool, tenantCtx, tx =>
+        ai2Repo.getRunDetail(tx, { id: runDetailMatch[1] })
+      );
+      if (!detail) {
+        sendJson(res, 404, { error: 'AI run not found in the active workspace.', code: 'AI_RUN_NOT_FOUND' });
+        return true;
+      }
+      sendJson(res, 200, detail);
+      return true;
+    } catch (error) {
+      sendJson(res, 500, { error: 'AI run details could not be loaded.', code: error.code || 'AI_RUN_INSPECTION_ERROR' });
+      return true;
+    }
+  }
+
   if (subPath === '/runs') {
     if (method === 'POST' && !checkActorPermission(actor, 'ai:agents:manage')) {
       sendJson(res, 403, { error: 'AI agent management permission required', code: 'FORBIDDEN' });
