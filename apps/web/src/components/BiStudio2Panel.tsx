@@ -42,6 +42,10 @@ export function BiStudio2Panel() {
   const [dimension, setDimension] = useState('status');
   const [queryRows, setQueryRows] = useState<Array<Record<string, unknown>> | null>(null);
   const [queryError, setQueryError] = useState<string | null>(null);
+  const [querySpec, setQuerySpec] = useState<{ dataSource: string; dimension: string } | null>(null);
+  const [reportTitle, setReportTitle] = useState('My custom report');
+  const [savingReport, setSavingReport] = useState(false);
+  const [reportNotice, setReportNotice] = useState<string | null>(null);
 
   const { data: overviewData } = useQuery<OverviewPayload>({
     queryKey: ['reports', 'v2', 'overview'],
@@ -52,6 +56,10 @@ export function BiStudio2Panel() {
     queryKey: ['reports', 'v2', 'catalog'],
     queryFn: () => request('/api/reports/v2/catalog'),
   });
+  const { data: savedReportsData, refetch: refetchSavedReports } = useQuery<{ reports?: any[] }>({
+    queryKey: ['reports', 'v2', 'saved-reports'],
+    queryFn: () => request('/api/reports/v2/saved-reports')
+  });
 
   const runCustomQuery = async () => {
     setQueryError(null);
@@ -61,8 +69,66 @@ export function BiStudio2Panel() {
         body: JSON.stringify({ dataSource, dimensions: dimension ? [dimension] : [], measures: ['count'] }),
       });
       setQueryRows(res?.rows || []);
+      setQuerySpec({ dataSource, dimension });
+      setReportNotice(null);
     } catch (err) {
       setQueryError(err instanceof Error ? err.message : 'Query failed');
+    }
+  };
+
+  const saveCurrentReport = async () => {
+    if (!querySpec || savingReport || !reportTitle.trim()) return;
+    setSavingReport(true);
+    setReportNotice(null);
+    try {
+      const response = await request<{ report: any }>('/api/reports/v2/saved-reports', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: reportTitle.trim(),
+          dataSource: querySpec.dataSource,
+          dimensions: querySpec.dimension ? [querySpec.dimension] : [],
+          measures: ['count'],
+          filters: [],
+          chartType: 'table',
+          dateRangeDays: 30,
+          visibility: 'agency'
+        })
+      });
+      await refetchSavedReports();
+      setReportNotice('Report saved to this workspace: ' + (response.report?.title || reportTitle.trim()));
+    } catch (error) {
+      setReportNotice(error instanceof Error ? error.message : 'Report could not be saved.');
+    } finally {
+      setSavingReport(false);
+    }
+  };
+
+  const exportCurrentReport = async () => {
+    if (!querySpec) return;
+    setReportNotice(null);
+    try {
+      const response = await request<{ format: string; rowCount: number; data: string | Array<Record<string, unknown>> }>('/api/reports/v2/export', {
+        method: 'POST',
+        body: JSON.stringify({
+          dataSource: querySpec.dataSource,
+          dimensions: querySpec.dimension ? [querySpec.dimension] : [],
+          measures: ['count'],
+          filters: [],
+          format: 'csv'
+        })
+      });
+      const blob = new Blob([String(response.data || '')], { type: 'text/csv;charset=utf-8' });
+      const href = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = href;
+      anchor.download = 'operza-report-' + querySpec.dataSource + '.csv';
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(href);
+      setReportNotice('Exported ' + response.rowCount + ' redacted rows as CSV.');
+    } catch (error) {
+      setReportNotice(error instanceof Error ? error.message : 'Report export failed.');
     }
   };
 
@@ -151,6 +217,24 @@ export function BiStudio2Panel() {
             <input className="input" value={dimension} onChange={(e) => setDimension(e.target.value)} placeholder="Dimension (e.g. status)" />
             <button type="button" className="btn btn--primary" onClick={runCustomQuery}>Run Safe Query</button>
           </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <input
+              className="input"
+              value={reportTitle}
+              maxLength={120}
+              onChange={(event) => setReportTitle(event.target.value)}
+              aria-label="Saved report title"
+              placeholder="Report title"
+              style={{ maxWidth: 280 }}
+            />
+            <button type="button" className="btn btn--sm" disabled={!querySpec || savingReport || !reportTitle.trim()} onClick={() => void saveCurrentReport()}>
+              {savingReport ? 'Saving…' : 'Save report'}
+            </button>
+            <button type="button" className="btn btn--sm btn--secondary" disabled={!querySpec} onClick={() => void exportCurrentReport()}>
+              Export CSV
+            </button>
+          </div>
+          {reportNotice && <div className="callout callout--info" role="status">{reportNotice}</div>}
           {queryError && <div style={{ color: '#ef4444' }}>{queryError}</div>}
           {queryRows && (
             queryRows.length === 0 ? (
@@ -160,6 +244,30 @@ export function BiStudio2Panel() {
                 {JSON.stringify(queryRows, null, 2)}
               </pre>
             )
+          )}
+        </div>
+      )}
+
+      {tab === 'builder' && (
+        <div style={{ marginTop: 14, borderTop: '1px solid var(--line)', paddingTop: 12 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+            <strong style={{ fontSize: 12 }}>Saved workspace reports</strong>
+            <Badge>{savedReportsData?.reports?.length || 0}</Badge>
+          </div>
+          {(savedReportsData?.reports || []).length === 0 ? (
+            <EmptyState title="No saved reports" text="Run a safe query and save it to reuse the same validated definition." />
+          ) : (
+            <div style={{ display: 'grid', gap: 6 }}>
+              {(savedReportsData?.reports || []).map((report: any) => (
+                <div key={report.id} className="row row--between" style={{ borderBottom: '1px solid var(--line)', padding: '6px 0' }}>
+                  <div>
+                    <strong style={{ fontSize: 12 }}>{report.title}</strong>
+                    <div className="hint">{report.data_source} · {report.chart_type || 'table'}</div>
+                  </div>
+                  <Badge tone={report.visibility === 'agency' ? 'green' : 'default'}>{report.visibility}</Badge>
+                </div>
+              ))}
+            </div>
           )}
         </div>
       )}
