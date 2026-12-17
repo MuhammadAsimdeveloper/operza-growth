@@ -7197,23 +7197,50 @@ const server = createServer(async (req, res) => {
     if (method === 'DELETE' && pathname.startsWith('/api/media/')) {
       const assetId = pathname.replace('/api/media/', '').trim();
       state.records.media = state.records.media || [];
-      const idx = state.records.media.findIndex(m => m.id === assetId && m.agencyId === agency.id);
+      const idx = state.records.media.findIndex(m =>
+        m.id === assetId && m.agencyId === agency.id && m.locationId === activeLocation.id
+      );
       if (idx === -1) {
-        return sendJson(res, 404, { error: 'Media asset not found' });
+        return sendJson(res, 404, { error: 'Media asset not found in the active workspace' });
       }
 
-      const removed = state.records.media.splice(idx, 1)[0];
+      const removed = state.records.media[idx];
+      if (removed.storageProvider === 's3-compatible') {
+        const expectedPrefix = `agencies/${agency.id}/locations/${activeLocation.id}/media/${assetId}.`;
+        if (!mediaObjectStorage || typeof removed.objectKey !== 'string' || !removed.objectKey.startsWith(expectedPrefix)) {
+          return sendJson(res, 503, { error: 'Tenant media object storage is unavailable or its key is invalid.', code: 'MEDIA_OBJECT_STORAGE_UNAVAILABLE' });
+        }
+        try {
+          await mediaObjectStorage.deleteObject({ key: removed.objectKey });
+        } catch (error) {
+          return sendJson(res, 502, { error: 'Media object could not be deleted from cloud storage.', code: error.code || 'MEDIA_OBJECT_DELETE_FAILED' });
+        }
+      }
+
+      if (pgPool) {
+        await runInTenantTx(pgPool, {
+          agencyId: agency.id,
+          locationId: activeLocation.id,
+          actorId: actor?.user?.id || actor?.id || 'system'
+        }, tx => tx.query(
+          'DELETE FROM media_assets WHERE agency_id=$1 AND location_id=$2 AND id=$3',
+          [tx.agencyId, tx.locationId, assetId]
+        ));
+      }
+
+      state.records.media.splice(idx, 1);
       if (state.mediaFiles) delete state.mediaFiles[assetId];
-
-      const MEDIA_STORAGE_DIR = path.join(dataDir, 'media');
-      await unlink(path.join(MEDIA_STORAGE_DIR, `${assetId}.bin`)).catch(() => {});
-
+      if (removed.storageProvider !== 's3-compatible') {
+        const MEDIA_STORAGE_DIR = path.join(dataDir, 'media');
+        await unlink(path.join(MEDIA_STORAGE_DIR, `${assetId}.bin`)).catch(() => {});
+      }
       await saveState();
 
       broadcast('media.deleted', { assetId });
-      auditLog('media.deleted', actor, { assetId, name: removed.name });
-
-      return sendJson(res, 200, { success: true, asset: removed });
+      auditLog('media.deleted', actor, { assetId, name: removed.name, storageProvider: removed.storageProvider || 'local' });
+      const publicAsset = { ...removed };
+      delete publicAsset.objectKey;
+      return sendJson(res, 200, { success: true, asset: publicAsset });
     }
 
     // Publish Blog Post State Machine
