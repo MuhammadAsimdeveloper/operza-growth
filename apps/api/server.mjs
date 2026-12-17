@@ -169,6 +169,34 @@ aiPlatformGateway.registerProvider({
     };
   }
 });
+const openAiAgentProvider = defaultLLMRuntime.getProvider('openai');
+if (process.env.OPENAI_API_KEY && openAiAgentProvider) {
+  aiPlatformGateway.registerProvider({
+    id: 'openai',
+    name: 'OpenAI',
+    configured: true,
+    status: PROVIDER_STATUSES.CONFIGURED,
+    capabilities: {
+      textGeneration: true,
+      structuredOutput: true,
+      toolCalling: true,
+      streaming: true,
+      audioInput: true,
+      audioOutput: true
+    },
+    complete: async (messages, options = {}) => {
+      const completion = await openAiAgentProvider.complete(messages, options);
+      return {
+        content: completion.text || '',
+        toolCalls: Array.isArray(completion.toolCalls) ? completion.toolCalls : [],
+        usage: {
+          inputTokens: completion.usage?.prompt_tokens || completion.usage?.inputTokens || 0,
+          outputTokens: completion.usage?.completion_tokens || completion.usage?.outputTokens || 0
+        }
+      };
+    }
+  });
+}
 aiToolRegistry.registerTool({
   id: 'crm.search_contacts',
   name: 'Search CRM Contacts',
