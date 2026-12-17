@@ -4421,9 +4421,17 @@ const server = createServer(async (req, res) => {
             `SELECT id, contact_id
              FROM messages
              WHERE agency_id=$1 AND location_id=$2
-               AND provider='sendgrid' AND provider_message_id=$3
+               AND (
+                 ($3::uuid IS NOT NULL AND id=$3::uuid)
+                 OR ($4::text IS NOT NULL AND provider='sendgrid' AND provider_message_id=$4)
+               )
              LIMIT 1`,
-            [tx.agencyId, tx.locationId, event.providerMessageId]
+            [
+              tx.agencyId,
+              tx.locationId,
+              /^[a-f0-9-]{36}$/i.test(event.messageId) ? event.messageId : null,
+              event.providerMessageId
+            ]
           );
           const matchedMessage = message.rows[0];
           if (!matchedMessage) return { correlated: false, duplicate: false, contactId: null };
