@@ -62,7 +62,13 @@ test('Conversation AI suggestion requires explicit processing consent before mod
 
 test('Conversation AI calls the configured provider and returns a draft for human review', async () => {
   const testContext = makeContext({ consent: true });
-  assert.equal(await handleSupport2Routes({ url: testContext.ctx.pathname }, {}, testContext.ctx), true);
+  assert.equal(await handleSupport2Routes({
+    req: { url: testContext.ctx.pathname, headers: { host: 'localhost' } },
+    res: {},
+    pathname: testContext.ctx.pathname,
+    method: 'POST',
+    ctx: testContext.ctx
+  }), true);
   assert.equal(testContext.result.status, 200);
   assert.equal(testContext.result.body.aiAvailable, true);
   assert.equal(testContext.result.body.draftReply, 'I can check the current status of your order.');
