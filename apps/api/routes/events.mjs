@@ -3,6 +3,7 @@
  * Public lookup is resolved through the deliberately minimal published-slug index;
  * event and attendee records are always read/written inside a tenant RLS transaction.
  */
+import { createHash, randomBytes } from 'node:crypto';
 import { runInTenantTx } from '../../../packages/db/lib/tenant-tx.mjs';
 import { createEventsRepository } from '../../../packages/db/lib/events-repository.mjs';
 import { validateEventInput, validateEventRegistration } from '../../../packages/platform-core/src/events.mjs';
@@ -33,7 +34,7 @@ export async function handleEventsRoutes(req, res, ctx) {
 
   if (pathname === '/api/events' || pathname.startsWith('/api/events/')) {
     // Public event pages use a non-sensitive slug index to resolve a trusted tenant.
-    const publicMatch = pathname.match(/^\/api\/events\/public\/([a-z0-9-]{1,80})(?:\/(register))?$/);
+    const publicMatch = pathname.match(/^\/api\/events\/public\/([a-z0-9-]{1,80})(?:\/(register|cancel))?$/);
     if (publicMatch) {
       if (!pgPool) {
         sendJson(res, 503, { error: 'Public event registration requires durable storage.', code: 'EVENT_STORAGE_UNAVAILABLE' });
@@ -52,6 +53,37 @@ export async function handleEventsRoutes(req, res, ctx) {
           sendJson(res, event ? 200 : 404, event ? { event } : { error: 'Event not found.', code: 'EVENT_NOT_FOUND' });
           return true;
         }
+        if (method === 'POST' && publicMatch[2] === 'cancel') {
+          const body = await readBody(req);
+          const cancellationToken = String(body?.cancellationToken || '').trim();
+          if (!/^[A-Za-z0-9_-]{40,100}$/.test(cancellationToken)) {
+            sendJson(res, 400, { error: 'A valid cancellation token is required.', code: 'EVENT_CANCELLATION_TOKEN_REQUIRED' });
+            return true;
+          }
+          const tokenHash = createHash('sha256').update(cancellationToken).digest('hex');
+          const cancelled = await runInTenantTx(pgPool, tenantCtx, tx =>
+            eventsRepo.cancelAttendeeByToken(tx, scope.event_id, tokenHash)
+          );
+          if (!cancelled) {
+            sendJson(res, 404, { error: 'No active registration matches this cancellation token.', code: 'EVENT_CANCELLATION_NOT_FOUND' });
+            return true;
+          }
+          auditLog?.('events.public_registration_cancelled', null, {
+            eventId: scope.event_id,
+            registrationId: cancelled.id
+          });
+          broadcast?.('events.registration.cancelled', {
+            eventId: scope.event_id,
+            registrationId: cancelled.id,
+            status: 'cancelled'
+          });
+          sendJson(res, 200, {
+            success: true,
+            cancelled: true,
+            message: 'Your registration has been cancelled. If you paid for this ticket, contact the event organiser about any refund.'
+          });
+          return true;
+        }
         if (method === 'POST' && publicMatch[2] === 'register') {
           const body = await readBody(req);
           const validation = validateEventRegistration(body || {});
@@ -60,8 +92,12 @@ export async function handleEventsRoutes(req, res, ctx) {
             return true;
           }
           const idempotencyKey = String(req.headers?.['idempotency-key'] || req.headers?.['x-idempotency-key'] || '').trim().slice(0, 180) || null;
+          const cancellationToken = randomBytes(32).toString('base64url');
+          const cancellationTokenHash = createHash('sha256').update(cancellationToken).digest('hex');
           const registration = await runInTenantTx(pgPool, tenantCtx, tx =>
-            eventsRepo.registerAttendee(tx, scope.event_id, validation.value, idempotencyKey)
+            eventsRepo.registerAttendee(
+              tx, scope.event_id, validation.value, idempotencyKey, cancellationTokenHash
+            )
           );
           if (!registration.deduplicated) {
             broadcast?.('events.registration.created', {
@@ -73,6 +109,9 @@ export async function handleEventsRoutes(req, res, ctx) {
           sendJson(res, registration.paymentRequired ? 202 : 201, {
             success: true,
             ...registration,
+            // The raw cancellation token is shown once; only its SHA-256 hash is persisted.
+            cancellationToken: registration.deduplicated ? undefined : cancellationToken,
+            cancelUrl: '/api/events/public/' + encodeURIComponent(slug) + '/cancel',
             message: registration.paymentRequired
               ? 'Your ticket is reserved for 20 minutes. Payment is not configured for this event, so no paid ticket has been issued.'
               : 'Registration confirmed. Keep your ticket code for check-in.'
