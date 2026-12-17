@@ -163,3 +163,108 @@ test('AI v2 returns tenant-scoped run details with plan, tool trace, and usage r
   assert.equal(result.body.toolCalls[0].tool_name, 'crm.search_contacts');
   assert.equal(result.body.usage[0].input_tokens, 12);
 });
+
+test('AI v2 agent export strips tenant-owned references and credentials', async () => {
+  const agent = {
+    id: 'agent-source-id',
+    agency_id: 'agency-foreign',
+    location_id: 'location-foreign',
+    name: 'Support',
+    persona: 'support',
+    system_prompt: 'Be safe.',
+    provider: 'local_embedded',
+    model: 'operza-deterministic-v1',
+    max_steps: 5,
+    max_tokens_per_run: 1024,
+    allowed_tools: ['crm.search_contacts'],
+    knowledge_base_ids: ['foreign-kb-id'],
+    guardrails: { requireApprovalForExternalActions: true, apiKey: 'secret' },
+    status: 'active',
+    api_key: 'must-not-export'
+  };
+  const client = {
+    async query(sql) {
+      if (sql.includes('SELECT * FROM ai_agents')) return { rows: [agent] };
+      return { rows: [] };
+    },
+    release() {}
+  };
+  const { ctx, result } = context('GET', '/api/ai/v2/agents/agent-1/export');
+  ctx.pgPool = { connect: async () => client };
+
+  assert.equal(await handleAi2Routes({}, {}, ctx), true);
+  assert.equal(result.status, 200);
+  assert.equal(result.body.bundle.agent.name, 'Support');
+  assert.deepEqual(result.body.bundle.agent.knowledgeBaseIds, []);
+  const serialized = JSON.stringify(result.body.bundle);
+  assert.equal(serialized.includes('agency-foreign'), false);
+  assert.equal(serialized.includes('foreign-kb-id'), false);
+  assert.equal(serialized.includes('must-not-export'), false);
+  assert.equal(serialized.includes('secret'), false);
+});
+
+test('AI v2 agent import validates and creates an inactive draft in the current tenant', async () => {
+  const savedAgent = {
+    id: 'agent-destination-id',
+    name: 'Imported support',
+    persona: 'support',
+    provider: 'local_embedded',
+    model: 'operza-deterministic-v1',
+    status: 'draft',
+    version: 1
+  };
+  const statements = [];
+  const client = {
+    async query(sql, params = []) {
+      statements.push({ sql, params });
+      if (sql.includes('INSERT INTO ai_agents')) return { rows: [savedAgent] };
+      return { rows: [] };
+    },
+    release() {}
+  };
+  const { ctx, result } = context('POST', '/api/ai/v2/agents/import', {
+    bundle: {
+      format: 'operza.ai-agent',
+      formatVersion: 1,
+      agent: {
+        name: 'Imported support',
+        persona: 'support',
+        systemPrompt: 'Use workspace records.',
+        provider: 'local_embedded',
+        model: 'operza-deterministic-v1',
+        maxSteps: 5,
+        maxTokensPerRun: 1024,
+        allowedTools: ['crm.search_contacts'],
+        knowledgeBaseIds: ['source-tenant-kb'],
+        guardrails: { requireApprovalForExternalActions: true }
+      }
+    }
+  });
+  ctx.pgPool = { connect: async () => client };
+  ctx.modelRouter = {
+    listModels: () => [{
+      provider: 'local_embedded',
+      modelId: 'operza-deterministic-v1',
+      readiness: 'operationally_verified'
+    }]
+  };
+  ctx.toolRegistry = { listTools: () => [{ id: 'crm.search_contacts' }] };
+
+  assert.equal(await handleAi2Routes({}, {}, ctx), true);
+  assert.equal(result.status, 201);
+  assert.equal(result.body.importedAs, 'draft');
+  assert.equal(result.body.agent.status, 'draft');
+  assert.ok(statements.some((entry) => entry.sql.includes('INSERT INTO ai_agent_versions')));
+  const insert = statements.find((entry) => entry.sql.includes('INSERT INTO ai_agents'));
+  assert.equal(insert.params[1], 'agency-1');
+  assert.equal(insert.params[2], 'location-1');
+  assert.deepEqual(JSON.parse(insert.params[11]), []);
+});
+
+test('AI v2 agent export and import require explicit management permissions', async () => {
+  const { ctx, result } = context('POST', '/api/ai/v2/agents/import', {});
+  ctx.actor.permissions = ['ai:read'];
+  assert.equal(await handleAi2Routes({}, {}, ctx), true);
+  assert.equal(result.status, 403);
+  assert.equal(result.body.code, 'FORBIDDEN');
+});
