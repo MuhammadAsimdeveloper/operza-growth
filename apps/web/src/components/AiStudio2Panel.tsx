@@ -133,6 +133,7 @@ export function AiStudio2Panel() {
   const [transferError, setTransferError] = useState<string | null>(null);
   const [versionAgentId, setVersionAgentId] = useState('');
   const [selectedRunId, setSelectedRunId] = useState('');
+  const [pendingApprovalIds, setPendingApprovalIds] = useState<string[]>([]);
 
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [memoryKey, setMemoryKey] = useState('');
@@ -339,15 +340,37 @@ export function AiStudio2Panel() {
       const result = await request<any>(`/api/ai/v2/agents/${encodeURIComponent(selectedAgent.id)}/run`, {
         method: 'POST',
         body: JSON.stringify({
-          messages: [{ role: 'user', content: agentPrompt.trim() }]
+          messages: [{ role: 'user', content: agentPrompt.trim() }],
+          approvalIds: pendingApprovalIds
         })
       });
       setAgentRunResult(result);
+      setPendingApprovalIds([]);
       await queryClient.invalidateQueries({ queryKey: ['ai', 'v2', 'runs'] });
     } catch (error) {
       setAgentRunError(errorMessage(error));
     } finally {
       setRunningAgent(false);
+    }
+  };
+
+  const handleToolApproval = async (toolCallId: string, decision: 'approve' | 'reject') => {
+    try {
+      const result = await request<any>('/api/ai/v2/tool-calls/' + encodeURIComponent(toolCallId) + '/' + decision, {
+        method: 'POST',
+        body: JSON.stringify({})
+      });
+      await queryClient.invalidateQueries({ queryKey: ['ai', 'v2', 'runs', selectedRunId] });
+      if (decision === 'approve') {
+        setPendingApprovalIds((current) => [...new Set([...current, toolCallId])]);
+        setNotice('Approval recorded for this exact action. Re-run the same agent request to let the server use it once. No action has executed yet.');
+      } else {
+        setPendingApprovalIds((current) => current.filter((id) => id !== toolCallId));
+        setNotice('Action rejected. No tool was executed.');
+      }
+      return result;
+    } catch (error) {
+      setAgentRunError(errorMessage(error));
     }
   };
 
@@ -745,7 +768,7 @@ export function AiStudio2Panel() {
                   <div className="ai-studio__run-meta">
                     <Badge tone={run.status === 'completed' ? 'green' : run.status === 'running' ? 'amber' : 'default'}>{run.status}</Badge>
                     <span>{formatMicrocentsUsd(run.estimated_cost_microcents)}</span>
-                    <button type="button" className="btn btn--sm" onClick={() => setSelectedRunId(run.id)}>
+                    <button type="button" className="btn btn--sm" onClick={() => { setSelectedRunId(run.id); if (run.agent_id) setSelectedAgentId(run.agent_id); }}>
                       Inspect
                     </button>
                   </div>
@@ -795,6 +818,23 @@ export function AiStudio2Panel() {
                               <Badge tone={call.status === 'executed' ? 'green' : call.status === 'proposal_required' ? 'amber' : 'default'}>{call.status}</Badge>
                             </div>
                             <div className="ai-studio__muted">{call.risk_level} · {Number(call.duration_ms || 0)} ms</div>
+                            {call.approval_status === 'pending' && (
+                              <div className="stack" style={{ gap: 6, marginTop: 8 }}>
+                                <div className="callout callout--warn">
+                                  This exact tool request is waiting for approval. Approval expires automatically and does not execute it immediately.
+                                </div>
+                                <div className="row" style={{ gap: 8 }}>
+                                  <button type="button" className="btn btn--sm btn--primary" onClick={() => void handleToolApproval(call.id, 'approve')}>Approve once</button>
+                                  <button type="button" className="btn btn--sm btn--secondary" onClick={() => void handleToolApproval(call.id, 'reject')}>Reject</button>
+                                </div>
+                              </div>
+                            )}
+                            {call.approval_status === 'approved' && (
+                              <div className="ai-studio__muted">Approved for one exact-argument execution. Re-run the same request to consume it.</div>
+                            )}
+                            {call.approval_status === 'consumed' && (
+                              <div className="ai-studio__muted">Approval consumed. Inspect the subsequent run for the execution result.</div>
+                            )}
                             <pre className="note" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
                               {JSON.stringify({ input: call.input_summary, output: call.output_summary }, null, 2)}
                             </pre>
