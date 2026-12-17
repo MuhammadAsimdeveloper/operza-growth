@@ -44,6 +44,7 @@ export function normaliseSendGridEvent(input = {}) {
   const tenantId = String(customArgs.operza_agency_id || customArgs.agency_id || '');
   const locationId = String(customArgs.operza_location_id || customArgs.location_id || '');
   const contactId = String(customArgs.operza_contact_id || customArgs.contact_id || '');
+  const messageId = String(customArgs.operza_message_id || customArgs.message_id || '');
 
   return {
     providerEventId: providerEventId || null,
@@ -54,9 +55,9 @@ export function normaliseSendGridEvent(input = {}) {
     tenantId,
     locationId,
     contactId,
+    messageId,
     correlated: /^[a-f0-9-]{36}$/i.test(tenantId) &&
       /^[a-f0-9-]{36}$/i.test(locationId) &&
-      /^[a-f0-9-]{36}$/i.test(contactId) &&
-      Boolean(providerMessageId)
+      (Boolean(providerMessageId) || /^[a-f0-9-]{36}$/i.test(messageId))
   };
 }
