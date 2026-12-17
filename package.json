@@ -40,8 +40,8 @@
     "build": "npm --workspace=@operza/web run build",
     "typecheck": "npm --workspace=@operza/web run typecheck",
     "db:migrate": "npm --workspace=@operza/db run db:migrate",
-    "test": "npm --workspace=@operza/action-governance test && npm --workspace=@operza/workflow-engine test && npm --workspace=@operza/platform-core test && npm --workspace=@operza/db test && npm --workspace=@operza/api test && node scripts/seo-audit/run-seo-checks.mjs && node scripts/test-e2e.mjs",
-    "test:all": "npm --workspace=@operza/action-governance test && npm --workspace=@operza/workflow-engine test && npm --workspace=@operza/platform-core test && npm --workspace=@operza/db test && npm --workspace=@operza/api test && node scripts/seo-audit/run-seo-checks.mjs && node scripts/test-e2e.mjs",
+    "test": "npm --workspace=@operza/action-governance test && npm --workspace=@operza/workflow-engine test && npm --workspace=@operza/platform-core test && npm --workspace=@operza/db test && npm --workspace=@operza/api test && npm --workspace=@operza/web test && node scripts/seo-audit/run-seo-checks.mjs && node scripts/test-e2e.mjs",
+    "test:all": "npm --workspace=@operza/action-governance test && npm --workspace=@operza/workflow-engine test && npm --workspace=@operza/platform-core test && npm --workspace=@operza/db test && npm --workspace=@operza/api test && npm --workspace=@operza/web test && node scripts/seo-audit/run-seo-checks.mjs && node scripts/test-e2e.mjs",
     "test:unit": "npm --workspace=@operza/action-governance test && npm --workspace=@operza/workflow-engine test && npm --workspace=@operza/platform-core test && npm --workspace=@operza/db test && npm --workspace=@operza/api test",
     "test:api": "npm --workspace=@operza/api test",
     "test:platform": "npm --workspace=@operza/platform-core test && npm --workspace=@operza/db test",
@@ -50,7 +50,8 @@
     "test:seo": "node scripts/seo-audit/run-seo-checks.mjs",
     "docker:up": "docker compose up -d",
     "docker:down": "docker compose down",
-    "docker:logs": "docker compose logs -f"
+    "docker:logs": "docker compose logs -f",
+    "test:web": "npm --workspace=@operza/web test"
   },
   "engines": {
     "node": ">=20.0.0",

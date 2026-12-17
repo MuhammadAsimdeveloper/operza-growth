@@ -9,7 +9,8 @@
     "build": "tsc -b && vite build && node ../../scripts/prerender-public-routes.mjs",
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.108.4",
