@@ -30,6 +30,8 @@ interface RegistrationResult {
     status: string;
     ticketCode?: string;
   };
+  cancellationToken?: string;
+  cancelUrl?: string;
   paymentRequired?: boolean;
   amountMinor?: number;
   currency?: string;
@@ -55,6 +57,9 @@ export default function PublicEvent() {
   const [phone, setPhone] = useState('');
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelled, setCancelled] = useState(false);
+  const [cancelMessage, setCancelMessage] = useState('');
   const [error, setError] = useState('');
   const [result, setResult] = useState<RegistrationResult | null>(null);
   const idempotencyKey = useRef<string | null>(null);
@@ -104,6 +109,27 @@ export default function PublicEvent() {
   if (!event) {
     return <div style={styles.center}><div style={styles.card}><h1>Event unavailable</h1><p>{error || 'This event may have been unpublished or removed.'}</p></div></div>;
   }
+  const cancelRegistration = async () => {
+    if (!slug || !result?.cancellationToken || cancelling || cancelled) return;
+    setCancelling(true);
+    setCancelMessage('');
+    setError('');
+    try {
+      const response = await api.events.cancelPublic(slug, result.cancellationToken);
+      setCancelled(true);
+      setCancelMessage(response.message || 'Your registration has been cancelled.');
+      setResult((current) => current ? {
+        ...current,
+        registration: { ...current.registration, status: 'cancelled', ticketCode: undefined },
+        cancellationToken: undefined
+      } : current);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Your registration could not be cancelled.');
+    } finally {
+      setCancelling(false);
+    }
+  };
+
   if (result) {
     const confirmed = result.registration.status === 'registered';
     return (
@@ -111,12 +137,31 @@ export default function PublicEvent() {
         <div style={styles.card}>
           <div style={{ ...styles.mark, background: confirmed ? '#14532d' : '#78350f' }}>{confirmed ? '✓' : '!'}</div>
           <h1 style={styles.title}>{confirmed ? 'Registration confirmed' : 'Registration pending payment'}</h1>
-          <p style={styles.muted}>{result.message || (confirmed ? 'Your place is confirmed.' : 'Your place is reserved temporarily.')}</p>
-          {confirmed && result.registration.ticketCode && (
+          <p style={styles.muted}>{cancelled ? cancelMessage : result.message || (confirmed ? 'Your place is confirmed.' : 'Your place is reserved temporarily.')}</p>
+          {error && <div style={styles.error} role="alert">{error}</div>}
+          {confirmed && result.registration.ticketCode && !cancelled && (
             <div style={styles.ticket}>
               <span style={styles.muted}>Your check-in code</span>
               <strong style={styles.code}>{result.registration.ticketCode}</strong>
             </div>
+          )}
+          {result.cancellationToken && !cancelled && (
+            <div style={styles.ticket}>
+              <span style={styles.muted}>One-time cancellation token</span>
+              <strong style={{ ...styles.code, fontSize: 12, overflowWrap: 'anywhere' }}>{result.cancellationToken}</strong>
+              <p style={styles.muted}>Save this token now. It is shown only once and is required to cancel this registration from this page. Do not share it with anyone.</p>
+              <button
+                type="button"
+                style={styles.cancel}
+                onClick={() => void cancelRegistration()}
+                disabled={cancelling}
+              >
+                {cancelling ? 'Cancelling…' : 'Cancel registration'}
+              </button>
+            </div>
+          )}
+          {!result.cancellationToken && !cancelled && (
+            <p style={styles.muted}>A cancellation token is not available for this duplicate request. Use the token from the original registration confirmation.</p>
           )}
           <a style={styles.link} href="/">Powered by Operza</a>
         </div>
@@ -188,6 +233,7 @@ const styles: Record<string, React.CSSProperties> = {
   field: { display: 'grid', gap: 7, color: '#cbd5e1', fontSize: 13 },
   input: { width: '100%', boxSizing: 'border-box', background: '#0b1120', border: '1px solid #334155', borderRadius: 8, color: '#f8fafc', fontSize: 14, padding: '11px 12px' },
   submit: { border: 0, borderRadius: 8, background: '#4f46e5', color: '#fff', fontSize: 14, fontWeight: 700, padding: '12px 16px', cursor: 'pointer', marginTop: 4 },
+  cancel: { border: '1px solid #b91c1c', borderRadius: 8, background: '#450a0a', color: '#fecaca', fontSize: 13, fontWeight: 700, padding: '10px 14px', cursor: 'pointer' },
   notice: { padding: 12, background: '#422006', border: '1px solid #92400e', borderRadius: 8, color: '#fde68a', fontSize: 12, lineHeight: 1.5 },
   error: { padding: 12, background: '#450a0a', border: '1px solid #991b1b', borderRadius: 8, color: '#fecaca', fontSize: 13, marginBottom: 12 },
   muted: { color: '#94a3b8', fontSize: 13, lineHeight: 1.55 },
