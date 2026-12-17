@@ -332,6 +332,56 @@ export function createAi2Repository() {
       return res.rows;
     },
 
+    async getRunDetail(tx, { id } = {}) {
+      if (!id) return null;
+      const runResult = await tx.query(
+        `SELECT id, agent_id, user_id, session_id, provider, model, status,
+                steps_count, input_tokens, output_tokens, estimated_cost_microcents,
+                duration_ms, error_code, citations, created_at, finished_at
+         FROM ai_runs
+         WHERE agency_id = $1 AND location_id = $2 AND id = $3
+         LIMIT 1`,
+        [tx.agencyId, tx.locationId, id]
+      );
+      const run = runResult.rows[0];
+      if (!run) return null;
+
+      const [planResult, toolResult, usageResult] = await Promise.all([
+        tx.query(
+          `SELECT id, objective, steps_json, dependencies_json, risk_classification,
+                  validated, status, created_at, updated_at
+           FROM ai_agent_plans
+           WHERE agency_id = $1 AND location_id = $2 AND run_id = $3
+           ORDER BY created_at ASC LIMIT 1`,
+          [tx.agencyId, tx.locationId, id]
+        ),
+        tx.query(
+          `SELECT id, tool_name, risk_level, idempotency_key, status,
+                  input_summary, output_summary, duration_ms, created_at
+           FROM ai_tool_calls
+           WHERE agency_id = $1 AND location_id = $2 AND run_id = $3
+           ORDER BY created_at ASC`,
+          [tx.agencyId, tx.locationId, id]
+        ),
+        tx.query(
+          `SELECT id, provider, model, request_type, input_tokens, output_tokens,
+                  embedding_tokens, voice_seconds, estimated_cost_microcents,
+                  actual_provider_cost_microcents, status, created_at
+           FROM ai_usage_events
+           WHERE agency_id = $1 AND location_id = $2 AND run_id = $3
+           ORDER BY created_at ASC`,
+          [tx.agencyId, tx.locationId, id]
+        )
+      ]);
+
+      return {
+        run,
+        plan: planResult.rows[0] || null,
+        toolCalls: toolResult.rows,
+        usage: usageResult.rows
+      };
+    },
+
     async createMemory(tx, {
       scope = 'user',
       userId = null,
