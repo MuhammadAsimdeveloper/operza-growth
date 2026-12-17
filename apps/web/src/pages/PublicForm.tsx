@@ -5,16 +5,28 @@ import { api } from '../lib/api';
 interface FormField {
   id: string;
   label: string;
-  type: 'text' | 'email' | 'phone' | 'textarea' | 'select' | 'checkbox';
+  type: 'text' | 'email' | 'phone' | 'textarea' | 'select' | 'checkbox' | 'consent';
   required?: boolean;
   options?: string[];
+  showIf?: { fieldId: string; equals: string };
+  points?: Record<string, number>;
 }
 
 interface FormDefinition {
   id: string;
   name: string;
   description?: string;
+  kind?: 'form' | 'survey' | 'quiz';
   fields: FormField[];
+  completion?: { showScore?: boolean; passingScore?: number; redirectUrl?: string };
+}
+
+interface QuizResult {
+  score: number;
+  maxScore: number;
+  passed: boolean | null;
+  percentage: number;
+  visibleFieldIds: string[];
 }
 
 export default function PublicForm() {
@@ -24,7 +36,22 @@ export default function PublicForm() {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [quizResult, setQuizResult] = useState<QuizResult | null>(null);
   const [error, setError] = useState('');
+
+  const visibleFields = (form?.fields || []).filter((field) => {
+    if (!field.showIf) return true;
+    const dependency = (form?.fields || []).find((item) => item.id === field.showIf?.fieldId);
+    return Boolean(dependency && answers[dependency.id] === field.showIf.equals);
+  });
+  const liveScore = visibleFields.reduce((sum, field) => {
+    const value = field.points?.[String(answers[field.id] ?? '')];
+    return sum + (Number.isFinite(value) ? Number(value) : 0);
+  }, 0);
+  const liveMaxScore = visibleFields.reduce((sum, field) => {
+    const points = Object.values(field.points || {}).map(Number).filter((value) => Number.isFinite(value) && value >= 0);
+    return sum + (points.length ? Math.max(0, ...points) : 0);
+  }, 0);
 
   useEffect(() => {
     if (!slug) return;
@@ -52,7 +79,8 @@ export default function PublicForm() {
     setError('');
 
     try {
-      await api.forms.submitPublic(slug, answers);
+      const result = await api.forms.submitPublic(slug, answers);
+      setQuizResult((result as any)?.quizResult || null);
       setSubmitted(true);
     } catch (err: any) {
       setError(err.message || 'Failed to submit form. Please try again.');
@@ -90,8 +118,29 @@ export default function PublicForm() {
             Thank You!
           </h2>
           <p style={{ color: 'var(--text-2)', fontSize: 14, lineHeight: 1.5 }}>
-            Your information has been received. Our automated system has logged your inquiry and a team member will follow up shortly.
+            {form?.kind === 'quiz'
+              ? 'Your answers have been evaluated and your result is ready.'
+              : 'Your information has been received. Our automated system has logged your response.'}
           </p>
+          {form?.kind === 'quiz' && quizResult && form.completion?.showScore !== false && (
+            <div style={{ marginTop: 18, padding: 16, borderRadius: 10, background: '#1f2937', textAlign: 'center' }}>
+              <div style={{ color: '#94a3b8', fontSize: 12 }}>Your score</div>
+              <div style={{ color: '#f8fafc', fontSize: 28, fontWeight: 750, marginTop: 4 }}>
+                {quizResult.score} / {quizResult.maxScore}
+              </div>
+              <div style={{ color: '#94a3b8', fontSize: 13, marginTop: 4 }}>{quizResult.percentage}%</div>
+              {quizResult.passed !== null && (
+                <div style={{ color: quizResult.passed ? '#4ade80' : '#fbbf24', fontSize: 13, fontWeight: 650, marginTop: 8 }}>
+                  {quizResult.passed ? 'Passed' : 'Not passed'}
+                </div>
+              )}
+            </div>
+          )}
+          {form?.completion?.redirectUrl && (
+            <a href={form.completion.redirectUrl} style={{ display: 'inline-block', marginTop: 16, color: '#c7d2fe', fontSize: 13 }}>
+              Continue
+            </a>
+          )}
         </div>
       </div>
     );
@@ -116,8 +165,13 @@ export default function PublicForm() {
           )}
 
           <form onSubmit={handleSubmit} style={styles.form}>
+            {form?.kind === 'quiz' && form.completion?.showScore && (
+              <div style={{ padding: '10px 12px', borderRadius: 8, background: '#1f2937', color: '#c4b5fd', fontSize: 13 }}>
+                Current score: {liveScore} / {liveMaxScore}
+              </div>
+            )}
             {form?.fields && form.fields.length > 0 ? (
-              form.fields.map((f) => (
+              visibleFields.map((f) => (
                 <div key={f.id} style={styles.fieldGroup}>
                   <label style={styles.label}>
                     {f.label} {f.required && <span style={{ color: '#ef4444' }}>*</span>}
@@ -146,10 +200,11 @@ export default function PublicForm() {
                         </option>
                       ))}
                     </select>
-                  ) : f.type === 'checkbox' ? (
+                  ) : f.type === 'checkbox' || f.type === 'consent' ? (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                       <input
                         type="checkbox"
+                        required={f.required}
                         checked={answers[f.id] === true}
                         onChange={(e) => handleChange(f.id, e.target.checked)}
                       />
