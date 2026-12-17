@@ -23,6 +23,41 @@ CREATE TABLE IF NOT EXISTS media_assets (
   FOREIGN KEY (agency_id, location_id) REFERENCES locations(agency_id, id) ON DELETE CASCADE
 );
 
+-- Public URLs contain only a random asset UUID. This minimal index resolves
+-- that UUID to a tenant; full media metadata remains protected by media_assets RLS.
+CREATE TABLE IF NOT EXISTS media_public_index (
+  asset_id uuid PRIMARY KEY,
+  agency_id uuid NOT NULL,
+  location_id uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  FOREIGN KEY (agency_id, location_id, asset_id)
+    REFERENCES media_assets(agency_id, location_id, id) ON DELETE CASCADE
+);
+
+ALTER TABLE media_public_index ENABLE ROW LEVEL SECURITY;
+ALTER TABLE media_public_index FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS media_public_index_public_lookup ON media_public_index;
+CREATE POLICY media_public_index_public_lookup ON media_public_index
+  FOR SELECT USING (true);
+DROP POLICY IF EXISTS media_public_index_tenant_write ON media_public_index;
+CREATE POLICY media_public_index_tenant_write ON media_public_index
+  FOR ALL
+  USING (
+    agency_id = nullif(current_setting('app.agency_id', true), '')::uuid
+    AND location_id = nullif(current_setting('app.location_id', true), '')::uuid
+  )
+  WITH CHECK (
+    agency_id = nullif(current_setting('app.agency_id', true), '')::uuid
+    AND location_id = nullif(current_setting('app.location_id', true), '')::uuid
+  );
+
+-- Backfill public lookup entries if the media table already contains records.
+INSERT INTO media_public_index (asset_id, agency_id, location_id)
+SELECT id, agency_id, location_id
+FROM media_assets
+WHERE publicly_accessible = true
+ON CONFLICT (asset_id) DO NOTHING;
+
 CREATE INDEX IF NOT EXISTS media_assets_folder_idx
   ON media_assets (agency_id, location_id, folder, created_at DESC);
 CREATE INDEX IF NOT EXISTS media_assets_kind_idx
@@ -45,8 +80,10 @@ DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'operza_app') THEN
     GRANT SELECT, INSERT, UPDATE, DELETE ON media_assets TO operza_app;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON media_public_index TO operza_app;
   END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'operza_worker') THEN
     GRANT SELECT, INSERT, UPDATE, DELETE ON media_assets TO operza_worker;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON media_public_index TO operza_worker;
   END IF;
 END $$;
