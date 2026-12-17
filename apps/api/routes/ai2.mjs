@@ -11,8 +11,10 @@ import { SPECIALIZED_AGENTS, validateAgentPlan } from '../../../packages/platfor
 import { runAiEvaluationSuiteV2 } from '../../../packages/platform-core/src/ai/eval-suite-v2.mjs';
 import { checkActorPermission } from '../../../packages/platform-core/src/security/route-authz.mjs';
 import { exportAgentBundle, validateAgentImport } from '../../../packages/platform-core/src/ai/agent-transfer.mjs';
+import { validateVoiceAgentConfig } from '../../../packages/platform-core/src/ai/voice-agent-config.mjs';
 
 const ai2Repo = createAi2Repository();
+function gatewayModels(ctx) { return ctx.aiProviderGateway?.listModels?.() || []; }
 const modelRouter = createModelRouterV2({
   initialReadiness: {
     'gpt-4o-mini': process.env.OPENAI_API_KEY ? MODEL_READINESS.CONFIGURED : MODEL_READINESS.UNAVAILABLE
@@ -92,6 +94,242 @@ export async function handleAi2Routes(req, res, ctx) {
       return true;
     } catch (error) {
       sendJson(res, 400, { error: error.message || 'AI governance request failed.', code: error.code || 'AI_GOVERNANCE_ERROR' });
+      return true;
+    }
+  }
+
+  const voiceAgentMatch = subPath.match(/^\/voice-agents(?:\/([a-zA-Z0-9_-]{1,120})(?:\/(test|activate))?)?$/);
+  if (voiceAgentMatch) {
+    if (!checkActorPermission(actor, method === 'GET' ? 'ai:read' : 'ai:agents:manage', method === 'GET' ? ['ai:agents:manage'] : [])) {
+      sendJson(res, 403, { error: 'Voice Agent management permission required.', code: 'FORBIDDEN' });
+      return true;
+    }
+    if (!pgPool) {
+      sendJson(res, 503, { error: 'Voice Agent configuration requires durable PostgreSQL storage.', code: 'AI_STUDIO_STORAGE_UNAVAILABLE' });
+      return true;
+    }
+    const voiceId = voiceAgentMatch[1] || null;
+    const action = voiceAgentMatch[2] || null;
+
+    if (method === 'GET' && !voiceId) {
+      const agents = await runInTenantTx(pgPool, tenantCtx, async tx => {
+        const result = await tx.query(
+          `SELECT id, name, description, system_prompt, provider, model, voice_id,
+                  language, channel, status, enabled_features, handoff_policy,
+                  allowed_tools, version, created_by, created_at, updated_at
+           FROM ai_voice_agents
+           WHERE agency_id = $1 AND location_id = $2
+           ORDER BY updated_at DESC LIMIT 100`,
+          [tx.agencyId, tx.locationId]
+        );
+        return result.rows;
+      });
+      sendJson(res, 200, { voiceAgents: agents, channels: {
+        web: Boolean(ctx.voiceChannelAdapters?.web?.available),
+        phone: Boolean(ctx.voiceChannelAdapters?.phone?.available),
+        sip: Boolean(ctx.voiceChannelAdapters?.sip?.available),
+        whatsapp: Boolean(ctx.voiceChannelAdapters?.whatsapp?.available)
+      } });
+      return true;
+    }
+
+    if (method === 'POST' && !voiceId) {
+      const body = await readBody(req);
+      const validation = validateVoiceAgentConfig({ ...body, status: 'draft' }, {
+        models: (ctx.aiProviderGateway?.listModels?.() || []),
+        toolIds: (ctx.toolRegistry?.listTools?.() || []).map(tool => tool.id),
+        channelAdapters: ctx.voiceChannelAdapters || {}
+      });
+      if (!validation.valid) {
+        sendJson(res, 400, { error: 'Voice Agent configuration is invalid.', code: 'INVALID_VOICE_AGENT', details: validation.errors });
+        return true;
+      }
+      try {
+        const config = validation.value;
+        const result = await runInTenantTx(pgPool, tenantCtx, tx => tx.query(
+          `INSERT INTO ai_voice_agents (
+            agency_id, location_id, name, description, system_prompt, provider,
+            model, voice_id, language, channel, status, enabled_features,
+            handoff_policy, allowed_tools, created_by
+          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'draft',$11::jsonb,$12::jsonb,$13::jsonb,$14)
+          RETURNING id, name, description, system_prompt, provider, model, voice_id,
+                    language, channel, status, enabled_features, handoff_policy,
+                    allowed_tools, version, created_at, updated_at`,
+          [
+            tx.agencyId, tx.locationId, config.name, config.description,
+            config.systemPrompt, config.provider, config.model, config.voiceId,
+            config.language, config.channel, JSON.stringify(config.enabledFeatures),
+            JSON.stringify(config.handoffPolicy), JSON.stringify(config.allowedTools),
+            tenantCtx.actorId
+          ]
+        ).then(response => response.rows[0]));
+        auditLog?.('ai.v2.voice_agent_created', actor, { voiceAgentId: result.id, channel: result.channel });
+        sendJson(res, 201, { voiceAgent: result });
+      } catch (error) {
+        sendJson(res, 500, { error: 'Voice Agent could not be saved.', code: error.code || 'VOICE_AGENT_CREATE_FAILED' });
+      }
+      return true;
+    }
+
+    if (method === 'PATCH' && voiceId && !action) {
+      const body = await readBody(req);
+      const existing = await runInTenantTx(pgPool, tenantCtx, async tx => {
+        const result = await tx.query(
+          `SELECT id, name, description, system_prompt, provider, model, voice_id,
+                  language, channel, status, enabled_features, handoff_policy,
+                  allowed_tools, version
+           FROM ai_voice_agents
+           WHERE agency_id = $1 AND location_id = $2 AND id = $3 LIMIT 1`,
+          [tx.agencyId, tx.locationId, voiceId]
+        );
+        return result.rows[0] || null;
+      });
+      if (!existing) {
+        sendJson(res, 404, { error: 'Voice Agent not found in this workspace.', code: 'VOICE_AGENT_NOT_FOUND' });
+        return true;
+      }
+      const parseValue = (value, fallback) => {
+        if (typeof value === 'string') { try { return JSON.parse(value); } catch { return fallback; } }
+        return value ?? fallback;
+      };
+      const merged = {
+        name: body?.name ?? existing.name,
+        description: body?.description ?? existing.description,
+        systemPrompt: body?.systemPrompt ?? existing.system_prompt,
+        provider: body?.provider ?? existing.provider,
+        model: body?.model ?? existing.model,
+        voiceId: body?.voiceId ?? existing.voice_id,
+        language: body?.language ?? existing.language,
+        channel: body?.channel ?? existing.channel,
+        status: 'draft',
+        enabledFeatures: body?.enabledFeatures ?? parseValue(existing.enabled_features, {}),
+        handoffPolicy: body?.handoffPolicy ?? parseValue(existing.handoff_policy, {}),
+        allowedTools: body?.allowedTools ?? parseValue(existing.allowed_tools, [])
+      };
+      const validation = validateVoiceAgentConfig(merged, {
+        models: (ctx.aiProviderGateway?.listModels?.() || []),
+        toolIds: (ctx.toolRegistry?.listTools?.() || []).map(tool => tool.id),
+        channelAdapters: ctx.voiceChannelAdapters || {}
+      });
+      if (!validation.valid) {
+        sendJson(res, 400, { error: 'Voice Agent configuration is invalid.', code: 'INVALID_VOICE_AGENT', details: validation.errors });
+        return true;
+      }
+      const config = validation.value;
+      const updated = await runInTenantTx(pgPool, tenantCtx, tx => tx.query(
+        `UPDATE ai_voice_agents
+         SET name=$4, description=$5, system_prompt=$6, provider=$7, model=$8,
+             voice_id=$9, language=$10, channel=$11, status='draft',
+             enabled_features=$12::jsonb, handoff_policy=$13::jsonb,
+             allowed_tools=$14::jsonb, version=version+1, updated_at=now()
+         WHERE agency_id=$1 AND location_id=$2 AND id=$3 AND version=$15
+         RETURNING id, name, description, system_prompt, provider, model, voice_id,
+                   language, channel, status, enabled_features, handoff_policy,
+                   allowed_tools, version, updated_at`,
+        [
+          tx.agencyId, tx.locationId, voiceId, config.name, config.description,
+          config.systemPrompt, config.provider, config.model, config.voiceId,
+          config.language, config.channel, JSON.stringify(config.enabledFeatures),
+          JSON.stringify(config.handoffPolicy), JSON.stringify(config.allowedTools),
+          Number(body?.expectedVersion)
+        ]
+      ).then(response => response.rows[0] || null));
+      if (!updated) {
+        sendJson(res, 409, { error: 'Voice Agent version changed. Refresh before saving.', code: 'VOICE_AGENT_VERSION_CONFLICT' });
+        return true;
+      }
+      sendJson(res, 200, { voiceAgent: updated });
+      return true;
+    }
+
+    if (method === 'POST' && voiceId && action === 'test') {
+      const agent = await runInTenantTx(pgPool, tenantCtx, async tx => {
+        const result = await tx.query(
+          `SELECT id, name, system_prompt, provider, model, voice_id, channel, status
+           FROM ai_voice_agents
+           WHERE agency_id=$1 AND location_id=$2 AND id=$3 LIMIT 1`,
+          [tx.agencyId, tx.locationId, voiceId]
+        );
+        return result.rows[0] || null;
+      });
+      if (!agent) {
+        sendJson(res, 404, { error: 'Voice Agent not found in this workspace.', code: 'VOICE_AGENT_NOT_FOUND' });
+        return true;
+      }
+      const gateway = ctx.aiProviderGateway;
+      const available = gateway?.listModels?.().find(item =>
+        item.id === agent.model && item.provider === agent.provider &&
+        item.available && item.capabilities?.textGeneration
+      );
+      if (!available || typeof gateway?.complete !== 'function') {
+        sendJson(res, 503, { error: 'The configured provider cannot run a text simulation. This is not a live audio or phone test.', code: 'VOICE_TEST_PROVIDER_UNAVAILABLE' });
+        return true;
+      }
+      const body = await readBody(req);
+      const prompt = String(body?.prompt || 'A customer asks about your service. Demonstrate a short, safe first response.').trim().slice(0, 2000);
+      let completion;
+      try {
+        completion = await gateway.complete({
+          providerId: agent.provider,
+          model: agent.model,
+          temperature: 0.3,
+          maxTokens: 600,
+          messages: [
+            { role: 'system', content: String(agent.system_prompt || '').slice(0, 20_000) },
+            { role: 'user', content: prompt }
+          ]
+        });
+        if (completion?.usage) {
+          await runInTenantTx(pgPool, tenantCtx, tx => ai2Repo.recordUsageEvent(tx, {
+            userId: tenantCtx.actorId,
+            provider: agent.provider,
+            model: agent.model,
+            requestType: 'chat',
+            inputTokens: completion.usage.inputTokens,
+            outputTokens: completion.usage.outputTokens,
+            estimatedCostMicrocents: completion.usage.estimatedCostMicrocents,
+            actualProviderCostMicrocents: completion.usage.actualProviderCostMicrocents
+          }));
+        }
+        sendJson(res, 200, {
+          simulationType: 'text_only',
+          response: completion.content,
+          usage: completion.usage,
+          message: 'Text simulation completed. Audio capture, speech synthesis and live channel transport were not tested.'
+        });
+      } catch (error) {
+        sendJson(res, 502, { error: error.message || 'Voice Agent text simulation failed.', code: error.code || 'VOICE_TEST_FAILED' });
+      }
+      return true;
+    }
+
+    if (method === 'POST' && voiceId && action === 'activate') {
+      const agent = await runInTenantTx(pgPool, tenantCtx, async tx => {
+        const result = await tx.query(
+          `SELECT id, provider, model, channel, status FROM ai_voice_agents
+           WHERE agency_id=$1 AND location_id=$2 AND id=$3 LIMIT 1`,
+          [tx.agencyId, tx.locationId, voiceId]
+        );
+        return result.rows[0] || null;
+      });
+      if (!agent) {
+        sendJson(res, 404, { error: 'Voice Agent not found in this workspace.', code: 'VOICE_AGENT_NOT_FOUND' });
+        return true;
+      }
+      const validation = validateVoiceAgentConfig({ ...agent, name: 'voice agent', systemPrompt: 'safe', status: 'active' }, {
+        models: gatewayModels(ctx),
+        toolIds: (ctx.toolRegistry?.listTools?.() || []).map(tool => tool.id),
+        channelAdapters: ctx.voiceChannelAdapters || {}
+      });
+      if (!validation.valid) {
+        sendJson(res, 409, {
+          error: 'Voice Agent cannot be activated until its provider and live channel are verified.',
+          code: 'VOICE_CHANNEL_NOT_CONNECTED',
+          details: validation.errors
+        });
+        return true;
+      }
+      sendJson(res, 409, { error: 'No voice transport adapter is registered in this deployment.', code: 'VOICE_CHANNEL_NOT_CONNECTED' });
       return true;
     }
   }
