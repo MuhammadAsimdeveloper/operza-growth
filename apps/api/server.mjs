@@ -5978,19 +5978,16 @@ const server = createServer(async (req, res) => {
       const post = state.records.socialPosts.find(
         p => p.id === postId && p.agencyId === agency.id && p.locationId === activeLocation.id
       );
-      if (!post) return sendJson(res, 404, { error: 'Social post not found' });
+      if (!post) return sendJson(res, 404, { error: 'Social post not found', code: 'SOCIAL_POST_NOT_FOUND' });
 
-      post.status = 'published';
-      post.publishedAt = new Date().toISOString();
-      post.likes = post.likes || Math.floor(Math.random() * 25) + 5;
-      post.comments = post.comments || Math.floor(Math.random() * 8) + 1;
-      post.updatedAt = new Date().toISOString();
-
-      await saveState();
-      auditLog('social.post_published', actor, { postId, platforms: post.platforms });
-      broadcast('social.post.published', { postId, status: 'published' });
-
-      return sendJson(res, 200, { success: true, post });
+      // No production social publisher is configured in this server. Never turn
+      // a draft into a "published" post or fabricate engagement metrics.
+      return sendJson(res, 503, {
+        error: 'No verified social publishing provider is connected to this workspace. Connect and verify a supported provider before publishing.',
+        code: 'SOCIAL_PROVIDER_UNAVAILABLE',
+        status: post.status || 'draft',
+        requestedPlatforms: Array.isArray(post.platforms) ? post.platforms : []
+      });
     }
 
     // ═════════════════════════════════════════════════════════════
