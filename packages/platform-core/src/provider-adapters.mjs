@@ -52,6 +52,13 @@ export const PROVIDER_CAPABILITIES = Object.freeze({
     safeRetryAfterAmbiguous: false,
     recoveryBehavior: 'indeterminate_requires_reconciliation'
   }),
+  'social.meta': Object.freeze({
+    providerKey: 'social.meta',
+    supportsIdempotencyKey: false,
+    idempotencyHeader: null,
+    safeRetryAfterAmbiguous: false,
+    recoveryBehavior: 'indeterminate_requires_reconciliation'
+  }),
   'zapier': Object.freeze({
     providerKey: 'zapier',
     supportsIdempotencyKey: false,
@@ -294,6 +301,142 @@ export const whatsappMetaAdapter = Object.freeze({
   }
 });
 
+export const metaSocialAdapter = Object.freeze({
+  id: 'adapter-meta-social-v1',
+  providerKey: 'social.meta',
+  channel: 'social',
+  async verify({ secret, config = {}, fetchFn = globalThis.fetch } = {}) {
+    const pageId = String(config.pageId || config.accountId || '').trim();
+    if (typeof secret !== 'string' || secret.length < 20 || !/^\d{5,32}$/.test(pageId)) {
+      return { verified: false, code: 'INVALID_SOCIAL_CREDENTIALS' };
+    }
+    try {
+      const url = 'https://graph.facebook.com/' + META_VERSION + '/' +
+        encodeURIComponent(pageId) + '?fields=id,name';
+      const res = await request(fetchFn, url, { method: 'GET', headers: bearer(secret) });
+      const data = await responseJson(res);
+      if (!res.ok || String(data.id || '') !== pageId) {
+        return { verified: false, code: 'SOCIAL_PAGE_VERIFICATION_FAILED', httpStatus: res.status };
+      }
+      let instagramVerified = false;
+      const instagramBusinessId = String(config.instagramBusinessId || '').trim();
+      if (instagramBusinessId) {
+        const igUrl = 'https://graph.facebook.com/' + META_VERSION + '/' +
+          encodeURIComponent(pageId) + '?fields=instagram_business_account{id}';
+        const igRes = await request(fetchFn, igUrl, { method: 'GET', headers: bearer(secret) });
+        const igData = await responseJson(igRes);
+        instagramVerified = Boolean(
+          igRes.ok &&
+          String(igData.instagram_business_account?.id || '') === instagramBusinessId
+        );
+        if (!instagramVerified) {
+          return { verified: false, code: 'INSTAGRAM_BUSINESS_ACCOUNT_NOT_LINKED', httpStatus: igRes.status };
+        }
+      }
+      return {
+        verified: true,
+        accountId: pageId,
+        accountName: String(data.name || pageId).slice(0, 160),
+        instagramVerified
+      };
+    } catch {
+      return { verified: false, code: 'SOCIAL_PROVIDER_UNREACHABLE' };
+    }
+  },
+  async dispatch({ secret, config = {}, payload = {}, fetchFn = globalThis.fetch } = {}) {
+    if (typeof secret !== 'string' || secret.length < 20) return failure('INVALID_CREDENTIAL', 0, false);
+    const platform = String(payload.platform || '').toLowerCase();
+    const body = String(payload.body || payload.message || '').trim();
+    if (!body || body.length > 63_206) return failure('INVALID_SOCIAL_POST_BODY', 0, false);
+
+    try {
+      if (platform === 'facebook') {
+        const pageId = String(config.pageId || config.accountId || '').trim();
+        if (!/^\d{5,32}$/.test(pageId)) return failure('META_PAGE_ID_REQUIRED', 0, false);
+        const params = new URLSearchParams({ message: body });
+        if (payload.link) {
+          const link = new URL(String(payload.link));
+          if (link.protocol !== 'https:') return failure('INVALID_SOCIAL_LINK', 0, false);
+          params.set('link', link.toString());
+        }
+        const res = await request(
+          fetchFn,
+          'https://graph.facebook.com/' + META_VERSION + '/' + encodeURIComponent(pageId) + '/feed',
+          {
+            method: 'POST',
+            headers: { ...bearer(secret), 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: params
+          }
+        );
+        const data = await responseJson(res);
+        if (!res.ok || typeof data.id !== 'string') {
+          return failure('META_FACEBOOK_PUBLISH_FAILED', res.status, false, data?.error?.message);
+        }
+        return {
+          ok: true,
+          providerAccepted: true,
+          platform,
+          providerPostId: data.id,
+          provider: 'meta',
+          httpStatus: res.status
+        };
+      }
+
+      if (platform === 'instagram') {
+        const instagramBusinessId = String(config.instagramBusinessId || '').trim();
+        const imageUrl = String(payload.imageUrl || '').trim();
+        if (!/^\d{5,32}$/.test(instagramBusinessId)) return failure('INSTAGRAM_BUSINESS_ACCOUNT_REQUIRED', 0, false);
+        if (!imageUrl || imageUrl.length > 2048) return failure('INSTAGRAM_IMAGE_REQUIRED', 0, false);
+        const image = new URL(imageUrl);
+        if (image.protocol !== 'https:') return failure('INVALID_INSTAGRAM_IMAGE_URL', 0, false);
+        if (body.length > 2200) return failure('INSTAGRAM_CAPTION_TOO_LONG', 0, false);
+
+        const createRes = await request(
+          fetchFn,
+          'https://graph.facebook.com/' + META_VERSION + '/' + encodeURIComponent(instagramBusinessId) + '/media',
+          {
+            method: 'POST',
+            headers: { ...bearer(secret), 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ image_url: image.toString(), caption: body })
+          }
+        );
+        const created = await responseJson(createRes);
+        if (!createRes.ok || typeof created.id !== 'string') {
+          return failure('META_INSTAGRAM_CONTAINER_FAILED', createRes.status, false, created?.error?.message);
+        }
+
+        const publishRes = await request(
+          fetchFn,
+          'https://graph.facebook.com/' + META_VERSION + '/' + encodeURIComponent(instagramBusinessId) + '/media_publish',
+          {
+            method: 'POST',
+            headers: { ...bearer(secret), 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ creation_id: created.id })
+          }
+        );
+        const published = await responseJson(publishRes);
+        if (!publishRes.ok || typeof published.id !== 'string') {
+          return failure('META_INSTAGRAM_PUBLISH_FAILED', publishRes.status, false, published?.error?.message);
+        }
+        return {
+          ok: true,
+          providerAccepted: true,
+          platform,
+          providerPostId: published.id,
+          providerContainerId: created.id,
+          provider: 'meta',
+          httpStatus: publishRes.status
+        };
+      }
+
+      return failure('SOCIAL_PLATFORM_UNSUPPORTED', 0, false);
+    } catch (err) {
+      const { code, indeterminate } = classifyNetworkError(err);
+      return failure(code, 0, indeterminate, err?.message);
+    }
+  }
+});
+
 export const zapierWebhookAdapter = Object.freeze({
   id: 'adapter-zapier-webhook-v1', providerKey: 'zapier', channel: 'webhook',
   async verify({ config = {} } = {}) {
@@ -482,6 +625,7 @@ export function createProviderAdapterRegistry(customAdapters = []) {
     [sendgridEmailAdapter.providerKey, sendgridEmailAdapter],
     [twilioSmsAdapter.providerKey, twilioSmsAdapter],
     [whatsappMetaAdapter.providerKey, whatsappMetaAdapter],
+    [metaSocialAdapter.providerKey, metaSocialAdapter],
     [zapierWebhookAdapter.providerKey, zapierWebhookAdapter],
     [stripePaymentAdapter.providerKey, stripePaymentAdapter]
   ]);
@@ -494,6 +638,7 @@ export function createProviderAdapterRegistry(customAdapters = []) {
       if (key === 'sendgrid') return map.get('email.sendgrid') || null;
       if (key === 'sms' || key === 'twilio') return map.get('sms.twilio') || null;
       if (key === 'whatsapp' || key === 'meta') return map.get('whatsapp.meta_cloud') || null;
+      if (key === 'social' || key === 'meta_social') return map.get('social.meta') || null;
       if (key === 'zapier' || key === 'zapier_webhook' || key === 'automation.zapier.dispatch') return map.get('zapier') || null;
       if (key === 'stripe' || key === 'payments') return map.get('payments.stripe') || null;
       return null;
