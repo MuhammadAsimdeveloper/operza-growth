@@ -188,3 +188,72 @@ test('event cancellation rejects checked-in registrations and does not issue a r
   assert.equal(result.status, 409);
   assert.equal(result.body.code, 'EVENT_REGISTRATION_NOT_CANCELLABLE');
 });
+
+test('public event cancellation hashes the attendee token and cancels only the matching registration', async () => {
+  const eventId = '11111111-1111-4111-8111-111111111111';
+  const cancellationToken = 'a'.repeat(43);
+  const expectedHash = (await import('node:crypto')).createHash('sha256').update(cancellationToken).digest('hex');
+  const statements = [];
+  const pool = tenantPool(async (sql, params = []) => {
+    statements.push({ sql, params });
+    if (sql.includes('event_public_index')) {
+      return { rows: [{ agency_id: 'agency-1', location_id: 'location-1', event_id: eventId }] };
+    }
+    if (sql.includes("SET status='cancelled', cancellation_token_hash=NULL")) {
+      return { rows: [{
+        id: '22222222-2222-4222-8222-222222222222',
+        event_id: eventId,
+        ticket_type_id: 'ticket-1',
+        attendee_name: 'Jane Doe',
+        attendee_email: 'jane@example.com',
+        ticket_code: 'REVOKED',
+        status: 'cancelled'
+      }] };
+    }
+    return { rows: [] };
+  });
+
+  const { req, res, ctx, result } = makeContext({
+    method: 'POST',
+    pathname: '/api/events/public/public-launch/cancel',
+    body: { cancellationToken },
+    pool
+  });
+  delete ctx.actor;
+  delete ctx.agency;
+  delete ctx.activeLocation;
+
+  assert.equal(await handleEventsRoutes(req, res, ctx), true);
+  assert.equal(result.status, 200);
+  assert.equal(result.body.cancelled, true);
+  const cancellationQuery = statements.find((entry) => entry.sql.includes("SET status='cancelled', cancellation_token_hash=NULL"));
+  assert.ok(cancellationQuery);
+  assert.equal(cancellationQuery.params[3], expectedHash);
+  assert.notEqual(cancellationQuery.params[3], cancellationToken);
+  assert.match(cancellationQuery.sql, /agency_id=\$1 AND location_id=\$2 AND event_id=\$3/);
+});
+
+test('public event cancellation rejects missing or malformed tokens without querying registration records', async () => {
+  let registrationQueries = 0;
+  const pool = tenantPool(async (sql) => {
+    if (sql.includes('event_public_index')) {
+      return { rows: [{ agency_id: 'agency-1', location_id: 'location-1', event_id: '11111111-1111-4111-8111-111111111111' }] };
+    }
+    if (sql.includes('UPDATE event_registrations')) registrationQueries += 1;
+    return { rows: [] };
+  });
+  const { req, res, ctx, result } = makeContext({
+    method: 'POST',
+    pathname: '/api/events/public/public-launch/cancel',
+    body: { cancellationToken: 'not-a-valid-cancellation-token' },
+    pool
+  });
+  delete ctx.actor;
+  delete ctx.agency;
+  delete ctx.activeLocation;
+
+  assert.equal(await handleEventsRoutes(req, res, ctx), true);
+  assert.equal(result.status, 400);
+  assert.equal(result.body.code, 'EVENT_CANCELLATION_TOKEN_REQUIRED');
+  assert.equal(registrationQueries, 0);
+});
