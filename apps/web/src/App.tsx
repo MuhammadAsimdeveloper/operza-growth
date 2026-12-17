@@ -26,6 +26,7 @@ const Login = lazy(() => import('./pages/Login'));
 const Signup = lazy(() => import('./pages/Signup'));
 const PublicForm = lazy(() => import('./pages/PublicForm'));
 const PublicBooking = lazy(() => import('./pages/PublicBooking'));
+const PublicEvent = lazy(() => import('./pages/PublicEvent'));
 const PublicCheckout = lazy(() => import('./pages/PublicCheckout'));
 const PublicReview = lazy(() => import('./pages/PublicReview'));
 const PublicPortal = lazy(() => import('./pages/PublicPortal'));
@@ -148,6 +149,7 @@ export default function App() {
         <Route path="/signup" element={<Signup />} />
         <Route path="/f/:slug" element={<PublicForm />} />
         <Route path="/book/:id" element={<PublicBooking />} />
+        <Route path="/event/:slug" element={<PublicEvent />} />
         <Route path="/pay/:slug" element={<PublicCheckout />} />
         <Route path="/review/:id" element={<PublicReview />} />
         <Route path="/portal/:contactId" element={<PublicPortal />} />
