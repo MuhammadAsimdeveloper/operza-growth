@@ -62,7 +62,7 @@ jobs:
         run: node --test apps/api/test/zapier-authz.test.mjs apps/api/test/zapier-endpoints.test.mjs
 
       - name: AI Studio API & Agent Configuration Regression Tests
-        run: node --test apps/api/test/ai2-route-wiring.test.mjs apps/api/test/v2-route-wiring.test.mjs apps/api/test/events-api.test.mjs apps/web/test/ai-studio-utils.test.mjs packages/platform-core/test/agent-runtime-governed-execution.test.mjs packages/platform-core/test/forms-scoring.test.mjs packages/platform-core/test/events.test.mjs
+        run: node --test apps/api/test/ai2-route-wiring.test.mjs apps/api/test/v2-route-wiring.test.mjs apps/api/test/events-api.test.mjs apps/api/test/forms-tasks-reviews-api.test.mjs apps/web/test/ai-studio-utils.test.mjs packages/platform-core/test/agent-runtime-governed-execution.test.mjs packages/platform-core/test/forms-scoring.test.mjs packages/platform-core/test/events.test.mjs
 
       - name: Zero-Trust Security Coverage Gate
         run: node scripts/security-coverage-gate.mjs
@@ -116,7 +116,7 @@ jobs:
           MIGRATION_DATABASE_URL: postgresql://operza_ci_admin:ci_test_password_123@127.0.0.1:5432/operza_ci_test
         run: node packages/db/scripts/wait-for-postgres.mjs
 
-      - name: Execute Deterministic Migration Chain 001-058
+      - name: Execute Deterministic Migration Chain 001-059
         env:
           MIGRATION_DATABASE_URL: postgresql://operza_ci_admin:ci_test_password_123@127.0.0.1:5432/operza_ci_test
         run: node packages/db/scripts/migrate.mjs
