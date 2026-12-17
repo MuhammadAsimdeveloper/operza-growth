@@ -74,6 +74,7 @@ import { createDomainsRoutes } from './routes/domains.mjs';
 import { createPhase7Routes } from './routes/phase7.mjs';
 import { createGdprRoutes } from './routes/gdpr.mjs';
 import { validateFileSignature, createClamAvScanner } from '../../packages/platform-core/src/security/upload-scanner.mjs';
+import { createObjectStorageFromEnv, createTenantMediaObjectKey } from '../../packages/platform-core/src/storage/s3-compatible-object-store.mjs';
 import { verifySendGridEventSignature, normaliseSendGridEvent } from '../../packages/platform-core/src/communications/sendgrid-webhook.mjs';
 import { runInTenantTx } from '../../packages/db/lib/tenant-tx.mjs';
 import { createAiProviderGateway, PROVIDER_STATUSES } from '../../packages/platform-core/src/ai/provider-gateway.mjs';
@@ -387,6 +388,7 @@ const port = Number(process.env.PORT || 4000);
 const host = process.env.HOST || '0.0.0.0';
 const dataFile = path.resolve(root, process.env.DATA_FILE || './data/store.json');
 const dataDir = path.dirname(dataFile);
+const mediaObjectStorage = createObjectStorageFromEnv();
 const isProd = process.env.NODE_ENV === 'production';
 if (isStagingOrProd) {
   if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET === 'operza-local-development-secret-key-32chars' || process.env.SESSION_SECRET.length < 32) {
