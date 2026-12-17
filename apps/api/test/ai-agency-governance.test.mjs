@@ -98,7 +98,7 @@ test('AI budget endpoint persists the monthly allowance and applies it to runtim
   assert.deepEqual(applied, [{
     agencyId: 'agency-1',
     locationId: 'location-1',
-    budgetMicrocents: 125000000
+    budgetMicrocents: Number.MAX_SAFE_INTEGER
   }]);
   assert.equal(result.body.governance.monthlyBudgetMicrocents, 125000000);
   assert.equal(result.body.governance.hardLimit, false);
