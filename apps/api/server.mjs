@@ -8469,6 +8469,13 @@ const server = createServer(async (req, res) => {
 
       const providerKey = adapterMap[integrationId];
       const adapter = providerKey ? providerAdapterRegistry.get(providerKey) : null;
+      if (providerKey && secret && !secretResolver) {
+        return sendJson(res, 503, {
+          success: false,
+          code: 'INTEGRATION_SECRET_STORE_UNAVAILABLE',
+          error: 'Secure credential storage is unavailable. This provider cannot be connected in the current deployment.'
+        });
+      }
       if (adapter) {
         const verification = await adapter.verify({
           secret,
