@@ -163,7 +163,27 @@ export function createBoundedAgentRuntime({
           break;
         }
 
-        for (const rawCall of requestedCalls) {
+        const normalizedCalls = requestedCalls.map((rawCall, index) => {
+          const call = normalizeToolCall(rawCall);
+          return {
+            ...call,
+            id: call.id || `${runId}-${stepsCount}-${index}`
+          };
+        });
+        conversation.push({
+          role: 'assistant',
+          content: completion?.content || null,
+          tool_calls: normalizedCalls.map((call) => ({
+            id: call.id,
+            type: 'function',
+            function: {
+              name: call.name || 'invalid_tool',
+              arguments: JSON.stringify(call.args ?? {})
+            }
+          }))
+        });
+
+        for (const call of normalizedCalls) {
           if (toolCallTrace.length >= maxToolCalls) {
             terminalStatus = 'failed';
             return {
@@ -174,7 +194,6 @@ export function createBoundedAgentRuntime({
             };
           }
 
-          const call = normalizeToolCall(rawCall);
           let execRes;
           if (call.invalid || !call.name) {
             execRes = { ok: false, status: 'denied', code: 'INVALID_TOOL_CALL', message: 'Tool arguments must be a valid JSON object.' };
@@ -206,8 +225,7 @@ export function createBoundedAgentRuntime({
 
           conversation.push({
             role: 'tool',
-            name: call.name || 'unknown',
-            toolCallId: call.id || undefined,
+            tool_call_id: call.id,
             content: '<tool_result status="' + sanitizeUntrustedText(status) + '">' +
               sanitizeUntrustedText(JSON.stringify(execRes || {})) + '</tool_result>'
           });
