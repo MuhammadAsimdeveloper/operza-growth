@@ -129,6 +129,7 @@ export function AiStudio2Panel() {
   const [runningAgent, setRunningAgent] = useState(false);
   const [agentRunError, setAgentRunError] = useState<string | null>(null);
   const [agentRunResult, setAgentRunResult] = useState<any>(null);
+  const [selectedRunId, setSelectedRunId] = useState('');
 
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [memoryKey, setMemoryKey] = useState('');
@@ -163,6 +164,11 @@ export function AiStudio2Panel() {
   const runsQuery = useQuery<{ runs?: RunRow[]; persistence?: PersistenceState }>({
     queryKey: ['ai', 'v2', 'runs'],
     queryFn: () => request('/api/ai/v2/runs')
+  });
+  const runDetailQuery = useQuery<any>({
+    queryKey: ['ai', 'v2', 'runs', selectedRunId],
+    queryFn: () => request('/api/ai/v2/runs/' + encodeURIComponent(selectedRunId)),
+    enabled: Boolean(selectedRunId)
   });
   const governanceQuery = useQuery<{ governance?: AgencyAiGovernance; persistence?: PersistenceState }>({
     queryKey: ['ai', 'v2', 'usage'],
@@ -650,10 +656,73 @@ export function AiStudio2Panel() {
                   <div className="ai-studio__run-meta">
                     <Badge tone={run.status === 'completed' ? 'green' : run.status === 'running' ? 'amber' : 'default'}>{run.status}</Badge>
                     <span>{formatMicrocentsUsd(run.estimated_cost_microcents)}</span>
+                    <button type="button" className="btn btn--sm" onClick={() => setSelectedRunId(run.id)}>
+                      Inspect
+                    </button>
                   </div>
                 </article>
               ))}
             </div>
+          )}
+          {selectedRunId && (
+            <section className="ai-studio__editor" aria-label="Selected execution details">
+              <div className="ai-studio__editor-head">
+                <div>
+                  <h3>Execution details</h3>
+                  <p className="ai-studio__muted">Run ID: {selectedRunId}</p>
+                </div>
+                <button type="button" className="btn btn--sm" onClick={() => setSelectedRunId('')}>Close</button>
+              </div>
+              {runDetailQuery.isLoading ? (
+                <div className="ai-studio__muted">Loading execution trace…</div>
+              ) : runDetailQuery.isError ? (
+                <div className="callout callout--danger" role="alert">Execution details could not be loaded.</div>
+              ) : runDetailQuery.data ? (
+                <div className="stack" style={{ gap: 12 }}>
+                  <div className="ai-studio__summary">
+                    <span>Status: {runDetailQuery.data.run?.status || 'unknown'}</span>
+                    <span>Provider: {runDetailQuery.data.run?.provider || 'unknown'}</span>
+                    <span>Model: {runDetailQuery.data.run?.model || 'unknown'}</span>
+                    <span>Duration: {Number(runDetailQuery.data.run?.duration_ms || 0)} ms</span>
+                  </div>
+                  {runDetailQuery.data.plan && (
+                    <div>
+                      <strong>Plan · {runDetailQuery.data.plan.objective}</strong>
+                      <pre className="note" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                        {JSON.stringify(runDetailQuery.data.plan.steps_json, null, 2)}
+                      </pre>
+                    </div>
+                  )}
+                  <div>
+                    <strong>Tool calls ({runDetailQuery.data.toolCalls?.length || 0})</strong>
+                    {(runDetailQuery.data.toolCalls || []).length === 0 ? (
+                      <p className="ai-studio__muted">No tool calls were recorded.</p>
+                    ) : (
+                      <div className="stack" style={{ gap: 8, marginTop: 8 }}>
+                        {runDetailQuery.data.toolCalls.map((call: any) => (
+                          <article className="card" key={call.id} style={{ padding: 10 }}>
+                            <div className="row row--between">
+                              <strong>{call.tool_name}</strong>
+                              <Badge tone={call.status === 'executed' ? 'green' : call.status === 'proposal_required' ? 'amber' : 'default'}>{call.status}</Badge>
+                            </div>
+                            <div className="ai-studio__muted">{call.risk_level} · {Number(call.duration_ms || 0)} ms</div>
+                            <pre className="note" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                              {JSON.stringify({ input: call.input_summary, output: call.output_summary }, null, 2)}
+                            </pre>
+                          </article>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <div>
+                    <strong>Usage records ({runDetailQuery.data.usage?.length || 0})</strong>
+                    <pre className="note" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                      {JSON.stringify(runDetailQuery.data.usage || [], null, 2)}
+                    </pre>
+                  </div>
+                </div>
+              ) : null}
+            </section>
           )}
         </div>
       )}
