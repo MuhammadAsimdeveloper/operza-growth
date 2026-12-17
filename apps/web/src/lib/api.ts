@@ -145,8 +145,12 @@ export const api = {
     checkIn: (id: string, data: { registrationId?: string; ticketCode?: string }) =>
       request<{ success: boolean; attendee: any }>(`/api/events/${encodeURIComponent(id)}/check-in`, { method: 'POST', body: JSON.stringify(data) }),
     getPublic: (slug: string) => request<{ event: any }>(`/api/events/public/${encodeURIComponent(slug)}`),
-    registerPublic: (slug: string, data: any) =>
-      request<any>(`/api/events/public/${encodeURIComponent(slug)}/register`, { method: 'POST', body: JSON.stringify(data) }),
+    registerPublic: (slug: string, data: any, idempotencyKey?: string) =>
+      request<any>(`/api/events/public/${encodeURIComponent(slug)}/register`, {
+        method: 'POST',
+        headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+        body: JSON.stringify(data)
+      }),
   },
   calendars: {
     getPublic: (idOrSlug: string, date?: string) =>
