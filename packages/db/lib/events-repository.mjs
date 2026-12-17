@@ -329,6 +329,33 @@ export function createEventsRepository() {
       return result.rows.map(mapRegistration);
     },
 
+    async cancelAttendee(tx, eventId, registrationId) {
+      if (!registrationId) {
+        throw Object.assign(new Error('Registration ID is required.'), { code: 'REGISTRATION_ID_REQUIRED' });
+      }
+      const result = await tx.query(
+        `UPDATE event_registrations
+         SET status = 'cancelled'
+         WHERE agency_id = $1 AND location_id = $2 AND event_id = $3
+           AND id::text = $4
+           AND status IN ('registered', 'pending_payment')
+         RETURNING *`,
+        [tx.agencyId, tx.locationId, eventId, registrationId]
+      );
+      if (result.rows[0]) return mapRegistration(result.rows[0]);
+
+      const existing = await tx.query(
+        `SELECT status FROM event_registrations
+         WHERE agency_id = $1 AND location_id = $2 AND event_id = $3 AND id::text = $4
+         LIMIT 1`,
+        [tx.agencyId, tx.locationId, eventId, registrationId]
+      );
+      if (!existing.rows[0]) return null;
+      throw Object.assign(new Error('Only active or unpaid registrations can be cancelled. Checked-in registrations cannot be cancelled here.'), {
+        code: 'EVENT_REGISTRATION_NOT_CANCELLABLE'
+      });
+    },
+
     async checkIn(tx, eventId, { registrationId = null, ticketCode = null } = {}) {
       if (!registrationId && !ticketCode) {
         throw Object.assign(new Error('Registration ID or ticket code is required.'), { code: 'CHECK_IN_REFERENCE_REQUIRED' });
