@@ -5,7 +5,7 @@ import { Badge, StatusBadge, Switch } from '../components/ui';
 import { useStore, uid } from '../lib/store';
 import { num, pct, shortDate } from '../lib/format';
 import { api } from '../lib/api';
-import type { FormCompletion, FormDef, FormField, FormFieldType, FormKind } from '../lib/types';
+import type { FormCompletion, FormDef, FormField, FormFieldType, FormKind, FormResultTier, FormScoringCategory } from '../lib/types';
 
 const TABS: Array<{ value: 'all' | FormKind; label: string }> = [
   { value: 'all', label: 'All' },
@@ -397,6 +397,14 @@ function FormEditor({ form, onClose }: { form: FormDef; onClose: () => void }) {
   const [points, setPoints] = useState<Record<string, number>>({});
   const [conditionFieldId, setConditionFieldId] = useState('');
   const [conditionValue, setConditionValue] = useState('');
+  const [scoreCategoryId, setScoreCategoryId] = useState('');
+  const [scoringCategories, setScoringCategories] = useState<FormScoringCategory[]>(form.scoringCategories ?? []);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [resultTiers, setResultTiers] = useState<FormResultTier[]>(form.completion?.resultTiers ?? []);
+  const [tierName, setTierName] = useState('');
+  const [tierMin, setTierMin] = useState('0');
+  const [tierMax, setTierMax] = useState('100');
+  const [tierMessage, setTierMessage] = useState('');
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [submitted, setSubmitted] = useState(false);
   const [showScore, setShowScore] = useState(form.completion?.showScore ?? form.kind !== 'form');
@@ -434,6 +442,22 @@ function FormEditor({ form, onClose }: { form: FormDef; onClose: () => void }) {
   const missingRequired = visibleFields.filter((field) => field.required && !answers[field.id]).length;
   const passingScore = passing.trim() === '' ? undefined : Number(passing);
   const passed = passingScore === undefined || score >= passingScore;
+  const scorePercentage = maxScore > 0 ? Math.round((score / maxScore) * 10_000) / 100 : 0;
+  const categoryScores = scoringCategories.map((category) => {
+    const categoryFields = visibleFields.filter((field) => field.scoreCategoryId === category.id);
+    const categoryScore = categoryFields.reduce((sum, field) => sum + (field.points?.[answers[field.id] ?? ''] ?? 0), 0);
+    const categoryMax = categoryFields.reduce((sum, field) => sum + Math.max(0, ...Object.values(field.points ?? {})), 0);
+    return {
+      ...category,
+      score: categoryScore,
+      maxScore: categoryMax,
+      percentage: categoryMax > 0 ? Math.round((categoryScore / categoryMax) * 10_000) / 100 : 0
+    };
+  });
+  const matchedResultTier = resultTiers.find((tier) =>
+    scorePercentage >= tier.minPercentage &&
+    (scorePercentage < tier.maxPercentage || (scorePercentage === 100 && tier.maxPercentage === 100))
+  ) ?? null;
 
   const saveCompletion = () => {
     if (!redirectValid) return;
@@ -441,9 +465,10 @@ function FormEditor({ form, onClose }: { form: FormDef; onClose: () => void }) {
       showScore,
       redirectUrl: redirectClean || undefined,
       passingScore: passingScore !== undefined && Number.isFinite(passingScore) ? passingScore : undefined,
+      resultTiers
     };
-    dispatch({ type: 'form/update', id: form.id, patch: { completion } });
-    api.crm.update('forms', form.id, { completion }).catch(() => {});
+    dispatch({ type: 'form/update', id: form.id, patch: { completion, scoringCategories } });
+    api.crm.update('forms', form.id, { completion, scoringCategories }).catch(() => {});
   };
 
   const resetFieldForm = () => {
@@ -455,6 +480,7 @@ function FormEditor({ form, onClose }: { form: FormDef; onClose: () => void }) {
     setPoints({});
     setConditionFieldId('');
     setConditionValue('');
+    setScoreCategoryId('');
   };
 
   const startEdit = (field: FormField) => {
@@ -466,6 +492,7 @@ function FormEditor({ form, onClose }: { form: FormDef; onClose: () => void }) {
     setPoints(field.points ?? {});
     setConditionFieldId(field.showIf?.fieldId ?? '');
     setConditionValue(field.showIf?.equals ?? '');
+    setScoreCategoryId(field.scoreCategoryId ?? '');
   };
 
   const saveField = () => {
@@ -480,6 +507,7 @@ function FormEditor({ form, onClose }: { form: FormDef; onClose: () => void }) {
       required,
       options: type === 'select' ? choices : [],
       points: fieldPoints,
+      scoreCategoryId: form.kind === 'quiz' && type === 'select' ? (scoreCategoryId || undefined) : undefined,
       showIf:
         conditionFieldId && conditionValue
           ? { fieldId: conditionFieldId, equals: conditionValue }
@@ -497,6 +525,7 @@ function FormEditor({ form, onClose }: { form: FormDef; onClose: () => void }) {
         required,
         options: patch.options ?? [],
         points: patch.points,
+        scoreCategoryId: patch.scoreCategoryId,
         showIf: patch.showIf,
       };
       dispatch({
@@ -662,6 +691,23 @@ function FormEditor({ form, onClose }: { form: FormDef; onClose: () => void }) {
                 {choices.length < 2 && <div className="hint">Add at least two choices to save this dropdown.</div>}
               </div>
             )}
+            {form.kind === 'quiz' && type === 'select' && choices.length > 0 && (
+              <div className="field" style={{ marginTop: 10 }}>
+                <label htmlFor="field-score-category">Score category</label>
+                <select
+                  id="field-score-category"
+                  className="select"
+                  value={scoreCategoryId}
+                  onChange={(event) => setScoreCategoryId(event.target.value)}
+                >
+                  <option value="">Uncategorised</option>
+                  {scoringCategories.map((category) => (
+                    <option key={category.id} value={category.id}>{category.name}</option>
+                  ))}
+                </select>
+                <div className="hint">Category percentages are calculated from visible questions only.</div>
+              </div>
+            )}
             {form.kind !== 'form' && type === 'select' && choices.length > 0 && (
               <div className="field" style={{ marginTop: 10 }}>
                 <label>Answer points</label>
@@ -738,6 +784,69 @@ function FormEditor({ form, onClose }: { form: FormDef; onClose: () => void }) {
             </div>
           </div>
 
+          {form.kind === 'quiz' && (
+            <div className="builder-box" style={{ marginTop: 12 }}>
+              <div className="row row--between">
+                <strong style={{ fontSize: 13 }}>Score categories</strong>
+                <Badge tone="violet">{scoringCategories.length} categories</Badge>
+              </div>
+              <p className="hint" style={{ marginTop: 6 }}>Group scored questions so respondents and your team can see strengths by topic.</p>
+              <div className="row" style={{ gap: 8, marginTop: 10 }}>
+                <input
+                  className="input"
+                  value={newCategoryName}
+                  maxLength={80}
+                  onChange={(event) => setNewCategoryName(event.target.value)}
+                  placeholder="e.g. Product knowledge"
+                  aria-label="New score category name"
+                />
+                <button
+                  className="btn btn--sm"
+                  type="button"
+                  disabled={newCategoryName.trim().length < 2 || scoringCategories.some((item) => item.name.toLowerCase() === newCategoryName.trim().toLowerCase())}
+                  onClick={() => {
+                    const category = { id: uid('cat'), name: newCategoryName.trim() };
+                    const next = [...scoringCategories, category];
+                    setScoringCategories(next);
+                    dispatch({ type: 'form/update', id: form.id, patch: { scoringCategories: next } });
+                    api.crm.update('forms', form.id, { scoringCategories: next }).catch(() => {});
+                    setNewCategoryName('');
+                  }}
+                >
+                  Add category
+                </button>
+              </div>
+              {scoringCategories.length > 0 ? (
+                <div className="stack" style={{ gap: 6, marginTop: 10 }}>
+                  {scoringCategories.map((category) => (
+                    <div key={category.id} className="row row--between">
+                      <span>{category.name}</span>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        aria-label={'Delete category ' + category.name}
+                        onClick={() => {
+                          const next = scoringCategories.filter((item) => item.id !== category.id);
+                          const updatedFields = form.fields.map((field) =>
+                            field.scoreCategoryId === category.id ? { ...field, scoreCategoryId: undefined } : field
+                          );
+                          setScoringCategories(next);
+                          dispatch({ type: 'form/update', id: form.id, patch: { scoringCategories: next, fields: updatedFields } });
+                          api.crm.update('forms', form.id, { scoringCategories: next, fields: updatedFields }).catch(() => {});
+                          if (scoreCategoryId === category.id) setScoreCategoryId('');
+                        }}
+                      >
+                        <Icon name="trash" size={13} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="hint" style={{ marginTop: 8 }}>Add at least one category, then assign each scored dropdown question to it.</div>
+              )}
+            </div>
+          )}
+
           <div className="builder-box" style={{ marginTop: 12 }}>
             <div className="row row--between">
               <strong style={{ fontSize: 13 }}>Completion &amp; scoring</strong>
@@ -769,6 +878,74 @@ function FormEditor({ form, onClose }: { form: FormDef; onClose: () => void }) {
             </div>
             {!redirectValid && (
               <div className="callout callout--danger">Redirect must start with http:// or https://.</div>
+            )}
+            {form.kind === 'quiz' && (
+              <div style={{ marginTop: 14, borderTop: '1px solid var(--line)', paddingTop: 12 }}>
+                <strong style={{ fontSize: 13 }}>Result tiers</strong>
+                <p className="hint" style={{ marginTop: 5 }}>Define non-overlapping percentage bands. The lower bound is inclusive and the upper bound is exclusive, except 100%.</p>
+                <div className="grid grid--2" style={{ marginTop: 8 }}>
+                  <label className="field">
+                    <span>Tier name</span>
+                    <input className="input" value={tierName} maxLength={80} onChange={(event) => setTierName(event.target.value)} placeholder="e.g. Advanced" />
+                  </label>
+                  <label className="field">
+                    <span>Feedback message</span>
+                    <input className="input" value={tierMessage} maxLength={500} onChange={(event) => setTierMessage(event.target.value)} placeholder="What this result means" />
+                  </label>
+                  <label className="field">
+                    <span>Minimum percentage</span>
+                    <input className="input" type="number" min={0} max={100} value={tierMin} onChange={(event) => setTierMin(event.target.value)} />
+                  </label>
+                  <label className="field">
+                    <span>Maximum percentage</span>
+                    <input className="input" type="number" min={1} max={100} value={tierMax} onChange={(event) => setTierMax(event.target.value)} />
+                  </label>
+                </div>
+                <div className="row" style={{ justifyContent: 'flex-end', marginTop: 8 }}>
+                  <button
+                    className="btn btn--sm"
+                    type="button"
+                    disabled={
+                      tierName.trim().length < 2 ||
+                      !Number.isFinite(Number(tierMin)) ||
+                      !Number.isFinite(Number(tierMax)) ||
+                      Number(tierMin) < 0 ||
+                      Number(tierMax) > 100 ||
+                      Number(tierMin) >= Number(tierMax) ||
+                      resultTiers.some((tier) => Number(tierMin) < tier.maxPercentage && Number(tierMax) > tier.minPercentage)
+                    }
+                    onClick={() => {
+                      const next = [...resultTiers, {
+                        id: uid('tier'),
+                        name: tierName.trim(),
+                        minPercentage: Number(tierMin),
+                        maxPercentage: Number(tierMax),
+                        message: tierMessage.trim()
+                      }].sort((a, b) => a.minPercentage - b.minPercentage);
+                      setResultTiers(next);
+                      setTierName('');
+                      setTierMessage('');
+                    }}
+                  >
+                    Add result tier
+                  </button>
+                </div>
+                {resultTiers.length > 0 && (
+                  <div className="stack" style={{ gap: 6, marginTop: 10 }}>
+                    {resultTiers.map((tier) => (
+                      <div key={tier.id} className="row row--between">
+                        <div>
+                          <strong>{tier.name}</strong>
+                          <div className="hint">{tier.minPercentage}%–{tier.maxPercentage}% · {tier.message || 'No feedback message'}</div>
+                        </div>
+                        <button type="button" className="icon-btn" aria-label={'Delete result tier ' + tier.name} onClick={() => setResultTiers((current) => current.filter((item) => item.id !== tier.id))}>
+                          <Icon name="trash" size={13} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             )}
             <div className="row row--between" style={{ marginTop: 10 }}>
               <span className="hint" style={{ minWidth: 0 }}>
@@ -820,8 +997,20 @@ function FormEditor({ form, onClose }: { form: FormDef; onClose: () => void }) {
                       : passed
                         ? ' · passed'
                         : ' · below the pass mark'}
+                    {matchedResultTier ? ' · ' + matchedResultTier.name : ''}
                   </div>
                 )}
+                {categoryScores.length > 0 && (
+                  <div className="stack" style={{ gap: 6, marginTop: 8, textAlign: 'left' }}>
+                    {categoryScores.map((category) => (
+                      <div key={category.id} className="row row--between">
+                        <span className="hint">{category.name}</span>
+                        <span className="hint">{category.score}/{category.maxScore} · {category.percentage}%</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {matchedResultTier?.message && <div className="hint" style={{ marginTop: 8 }}>{matchedResultTier.message}</div>}
                 {redirectClean && <div className="hint">Simulated redirect to {redirectClean}</div>}
                 <button
                   className="btn btn--sm"
@@ -837,6 +1026,16 @@ function FormEditor({ form, onClose }: { form: FormDef; onClose: () => void }) {
             ) : (
               <>
             {form.fields.length === 0 && <div className="hint">Add a field to see it here.</div>}
+            {showScore && categoryScores.length > 0 && (
+              <div className="stack" style={{ gap: 4, marginBottom: 10 }}>
+                {categoryScores.map((category) => (
+                  <div key={category.id} className="row row--between">
+                    <span className="hint">{category.name}</span>
+                    <span className="hint">{category.score}/{category.maxScore} · {category.percentage}%</span>
+                  </div>
+                ))}
+              </div>
+            )}
             {visibleFields.map((field) => (
               <div className="form-preview__field" key={field.id}>
                 {field.type === 'consent' ? (
