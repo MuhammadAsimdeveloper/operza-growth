@@ -119,7 +119,8 @@ function Sidebar({
       items: [
         { to: '/workflows', label: 'Visual Workflows (n8n)', icon: 'zap' },
         { to: '/copilot-inbox', label: 'Copilot AI Proposals', icon: 'check-circle' },
-        { to: '/ai-trainer', label: 'AI Bot Training (RAG)', icon: 'sparkles' },
+        { to: '/ai-studio', label: 'AI Agent Studio', icon: 'sparkles' },
+        { to: '/ai-trainer', label: 'AI Knowledge & Training', icon: 'book' },
         { to: '/links', label: 'Trigger Links & Hooks', icon: 'link' },
       ],
     },
