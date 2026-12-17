@@ -182,18 +182,24 @@ export function createAi2Repository() {
       toolName,
       riskLevel = 'read_only',
       idempotencyKey,
+      inputDigest = null,
       status,
       code = null,
       durationMs = 0
     } = {}) {
       const allowedStatuses = new Set(['allowed', 'proposal_required', 'denied', 'executed', 'failed']);
       const safeStatus = allowedStatuses.has(status) ? status : 'failed';
+      const requiresApproval = safeStatus === 'proposal_required' && /^[a-f0-9]{64}$/i.test(String(inputDigest || ''));
       const res = await tx.query(
         `INSERT INTO ai_tool_calls (
           id, agency_id, location_id, run_id, tool_name, risk_level,
-          idempotency_key, status, input_summary, output_summary, duration_ms
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11)
-        RETURNING id, tool_name, risk_level, status, duration_ms, created_at`,
+          idempotency_key, status, input_summary, output_summary, duration_ms,
+          input_digest, approval_status, approval_expires_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11, $12,
+          CASE WHEN $13 THEN 'pending' ELSE 'not_required' END,
+          CASE WHEN $13 THEN now() + interval '15 minutes' ELSE NULL END)
+        RETURNING id, tool_name, risk_level, status, duration_ms, input_digest,
+                  approval_status, approval_expires_at, created_at`,
         [
           randomUUID(), tx.agencyId, tx.locationId, runId,
           String(toolName || 'unknown').slice(0, 180),
@@ -202,10 +208,75 @@ export function createAi2Repository() {
           safeStatus,
           JSON.stringify({ toolName: String(toolName || 'unknown').slice(0, 180) }),
           JSON.stringify({ code: code ? String(code).slice(0, 120) : null }),
-          Math.max(0, Math.floor(Number(durationMs) || 0))
+          Math.max(0, Math.floor(Number(durationMs) || 0)),
+          /^[a-f0-9]{64}$/i.test(String(inputDigest || '')) ? String(inputDigest).toLowerCase() : null,
+          requiresApproval
         ]
       );
       return res.rows[0];
+    },
+
+    async approveToolCall(tx, { id, approvedBy, note = '' } = {}) {
+      const result = await tx.query(
+        `UPDATE ai_tool_calls
+         SET approval_status = 'approved',
+             approved_by = $4,
+             approved_at = now(),
+             approval_note = $5
+         WHERE agency_id = $1 AND location_id = $2 AND id = $3
+           AND status = 'proposal_required'
+           AND approval_status = 'pending'
+           AND approval_expires_at > now()
+           AND input_digest IS NOT NULL
+         RETURNING id, run_id, tool_name, risk_level, input_digest,
+                   approval_status, approved_by, approved_at, approval_expires_at`,
+        [tx.agencyId, tx.locationId, id, approvedBy, String(note || '').trim().slice(0, 500)]
+      );
+      return result.rows[0] || null;
+    },
+
+    async rejectToolCall(tx, { id, rejectedBy, note = '' } = {}) {
+      const result = await tx.query(
+        `UPDATE ai_tool_calls
+         SET approval_status = 'rejected', approved_by = $4,
+             approved_at = now(), approval_note = $5
+         WHERE agency_id = $1 AND location_id = $2 AND id = $3
+           AND status = 'proposal_required'
+           AND approval_status = 'pending'
+         RETURNING id, run_id, tool_name, risk_level, approval_status, approved_by, approved_at`,
+        [tx.agencyId, tx.locationId, id, rejectedBy, String(note || '').trim().slice(0, 500)]
+      );
+      return result.rows[0] || null;
+    },
+
+    async consumeToolCallApprovals(tx, { ids = [], agentId } = {}) {
+      const safeIds = Array.isArray(ids)
+        ? [...new Set(ids.filter((id) => typeof id === 'string' && /^[a-f0-9-]{36}$/i.test(id)))].slice(0, 20)
+        : [];
+      if (!safeIds.length || !agentId) return [];
+      const result = await tx.query(
+        `UPDATE ai_tool_calls AS calls
+         SET approval_status = 'consumed', approval_consumed_at = now()
+         FROM ai_runs AS runs
+         WHERE calls.agency_id = $1 AND calls.location_id = $2
+           AND calls.id = ANY($3::uuid[])
+           AND calls.run_id = runs.id
+           AND runs.agency_id = calls.agency_id
+           AND runs.location_id = calls.location_id
+           AND runs.agent_id = $4
+           AND calls.status = 'proposal_required'
+           AND calls.approval_status = 'approved'
+           AND calls.approval_expires_at > now()
+           AND calls.input_digest IS NOT NULL
+         RETURNING calls.tool_name, calls.input_digest, calls.approved_by`,
+        [tx.agencyId, tx.locationId, safeIds, agentId]
+      );
+      return result.rows.map((row) => ({
+        toolId: row.tool_name,
+        inputDigest: row.input_digest,
+        status: 'approved',
+        approvedByActorId: row.approved_by
+      }));
     },
 
     async recordUsageEvent(tx, {
@@ -474,7 +545,9 @@ export function createAi2Repository() {
         ),
         tx.query(
           `SELECT id, tool_name, risk_level, idempotency_key, status,
-                  input_summary, output_summary, duration_ms, created_at
+                  input_summary, output_summary, duration_ms, input_digest,
+                  approval_status, approved_by, approved_at, approval_expires_at,
+                  approval_consumed_at, approval_note, created_at
            FROM ai_tool_calls
            WHERE agency_id = $1 AND location_id = $2 AND run_id = $3
            ORDER BY created_at ASC`,
