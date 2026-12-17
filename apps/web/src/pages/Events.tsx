@@ -206,6 +206,23 @@ export default function Events() {
     }
   };
 
+  const cancelAttendee = async (attendee: Attendee) => {
+    if (!selectedEvent || !window.confirm('Cancel this registration for ' + attendee.attendeeName + '?')) return;
+    setCheckInBusy(attendee.id);
+    setError('');
+    setNotice('');
+    try {
+      await api.events.cancelAttendee(selectedEvent.id, attendee.id);
+      await refreshAttendees(selectedEvent.id);
+      await refreshEvents();
+      setNotice('Registration cancelled. Any payment refund must be handled by the configured payment provider.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Registration could not be cancelled.');
+    } finally {
+      setCheckInBusy(null);
+    }
+  };
+
   const checkIn = async (attendee: Attendee) => {
     if (!selectedEvent) return;
     setCheckInBusy(attendee.id);
@@ -309,7 +326,12 @@ export default function Events() {
                       <td><span className="cell-sub" style={{ fontFamily: 'var(--font-mono)' }}>{attendee.ticketCode || 'Pending payment'}</span></td>
                       <td>{dateLabel(attendee.registeredAt, selectedEvent.timezone)}</td>
                       <td><Badge tone={attendee.status === 'checked_in' ? 'green' : attendee.status === 'pending_payment' ? 'amber' : attendee.status === 'cancelled' ? 'red' : 'default'}>{attendee.status.replaceAll('_', ' ')}</Badge></td>
-                      <td>{attendee.status === 'registered' && <button className="btn btn--sm btn--primary" disabled={checkInBusy === attendee.id} onClick={() => void checkIn(attendee)}>{checkInBusy === attendee.id ? 'Checking in…' : 'Check in'}</button>}</td>
+                      <td>
+                        <div className="row" style={{ gap: 6 }}>
+                          {attendee.status === 'registered' && <button className="btn btn--sm btn--primary" disabled={checkInBusy === attendee.id} onClick={() => void checkIn(attendee)}>{checkInBusy === attendee.id ? 'Working…' : 'Check in'}</button>}
+                          {(attendee.status === 'registered' || attendee.status === 'pending_payment') && <button className="btn btn--sm btn--secondary" disabled={checkInBusy === attendee.id} onClick={() => void cancelAttendee(attendee)}>Cancel</button>}
+                        </div>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
