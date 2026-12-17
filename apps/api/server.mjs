@@ -7952,7 +7952,8 @@ const server = createServer(async (req, res) => {
     const v2RouteContext = {
       method, pathname, url, req, res, actor, agency, activeLocation, pgPool,
       readBody, readJson: readBody, sendJson, auditLog, state, saveState, broadcast,
-      runtime: aiBoundedRuntime
+      runtime: aiBoundedRuntime,
+      toolRegistry: aiToolRegistry
     };
 
     if (await handleWorkflows2Routes(req, res, v2RouteContext)) return;
