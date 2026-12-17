@@ -30,10 +30,10 @@ export default function MediaLibrary() {
   // Sync with real backend assets on mount
   useEffect(() => {
     let active = true;
-    api.crm.list<MediaAsset>('media')
+    api.media.list()
       .then((res) => {
-        if (!active || !res || !Array.isArray(res)) return;
-        for (const item of res) {
+        if (!active || !res || !Array.isArray(res.assets)) return;
+        for (const item of res.assets as MediaAsset[]) {
           if (!media.some((m) => m.id === item.id)) {
             dispatch({ type: 'media/add', asset: item });
           }
