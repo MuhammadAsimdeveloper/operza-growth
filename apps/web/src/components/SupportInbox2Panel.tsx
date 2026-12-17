@@ -95,6 +95,7 @@ export function SupportInbox2Panel({ fallbackConversations = [] }: { fallbackCon
 
   const openDetail = async (id: string) => {
     setSelectedId(id);
+    setAiProcessingConsent(false);
     setAiNotice(null);
     setFeedback(null);
     try {
@@ -442,9 +443,10 @@ export function SupportInbox2Panel({ fallbackConversations = [] }: { fallbackCon
                   )}
                 </div>
 
-                <label className="support-ai-consent">
+                <label className="support-ai-consent" style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 11, lineHeight: 1.5, color: 'var(--text-3)' }}>
                   <input
                     type="checkbox"
+                    style={{ marginTop: 2, accentColor: 'var(--accent)' }}
                     checked={aiProcessingConsent}
                     onChange={(event) => setAiProcessingConsent(event.target.checked)}
                   />
