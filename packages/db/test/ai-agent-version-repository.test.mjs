@@ -53,7 +53,7 @@ test('creating an AI agent records its first immutable configuration version', a
   assert.equal(created.id, 'agent-1');
   const snapshot = tx.calls.find((call) => call.sql.includes('INSERT INTO ai_agent_versions'));
   assert.ok(snapshot);
-  assert.deepEqual(JSON.parse(snapshot.params[5]), {
+  assert.deepEqual(JSON.parse(snapshot.params[4]), {
     name: 'Support',
     persona: 'support',
     systemPrompt: 'Be helpful.',
