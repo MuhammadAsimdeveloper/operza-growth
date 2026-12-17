@@ -19,7 +19,7 @@ const modelRouter = createModelRouterV2({
 });
 
 export async function handleAi2Routes(req, res, ctx) {
-  const { method, pathname, actor, agency, activeLocation, pgPool, readBody, sendJson, auditLog } = ctx;
+  const { method, pathname, actor, agency, activeLocation, pgPool, readBody, sendJson, auditLog, costGovernance } = ctx;
 
   if (!pathname.startsWith('/api/ai/v2/')) {
     return false;
@@ -52,6 +52,47 @@ export async function handleAi2Routes(req, res, ctx) {
     }
     sendJson(res, 200, { specialists: Object.values(SPECIALIZED_AGENTS) });
     return true;
+  }
+
+  if ((method === 'GET' && (subPath === '/usage' || subPath === '/budget')) ||
+      (method === 'PUT' && subPath === '/budget')) {
+    const requiredPermission = method === 'PUT' ? 'ai:governance:manage' : 'ai:read';
+    if (!checkActorPermission(actor, requiredPermission, method === 'GET' ? ['ai:agents:manage'] : [])) {
+      sendJson(res, 403, { error: 'AI governance permission required', code: 'FORBIDDEN' });
+      return true;
+    }
+    if (!pgPool) {
+      sendJson(res, 503, { error: 'Durable AI usage governance requires PostgreSQL.', code: 'AI_GOVERNANCE_STORAGE_UNAVAILABLE' });
+      return true;
+    }
+    try {
+      if (method === 'PUT') {
+        const body = await readBody(req);
+        const governance = await runInTenantTx(pgPool, tenantCtx, tx => ai2Repo.setAgencyAiBudget(tx, {
+          monthlyBudgetMicrocents: body?.monthlyBudgetMicrocents,
+          alertThresholdPercent: body?.alertThresholdPercent ?? 80,
+          hardLimit: body?.hardLimit !== false,
+          updatedBy: tenantCtx.actorId
+        }));
+        costGovernance?.setTenantMonthlyBudget?.({
+          agencyId: agency.id,
+          locationId: activeLocation.id,
+          budgetMicrocents: governance.monthlyBudgetMicrocents
+        });
+        auditLog?.('ai.v2.agency_budget_updated', actor, {
+          monthlyBudgetMicrocents: governance.monthlyBudgetMicrocents,
+          hardLimit: governance.hardLimit
+        });
+        sendJson(res, 200, { governance });
+        return true;
+      }
+      const governance = await runInTenantTx(pgPool, tenantCtx, tx => ai2Repo.getAgencyAiUsageSummary(tx));
+      sendJson(res, 200, { governance, persistence: { mode: 'postgres', available: true, scope: 'agency' } });
+      return true;
+    } catch (error) {
+      sendJson(res, 400, { error: error.message || 'AI governance request failed.', code: error.code || 'AI_GOVERNANCE_ERROR' });
+      return true;
+    }
   }
 
   const executeAgentMatch = subPath.match(/^\/agents\/([a-zA-Z0-9_-]{1,120})\/run$/);
@@ -88,6 +129,21 @@ export async function handleAi2Routes(req, res, ctx) {
       }
       if (agent.status !== 'active') {
         sendJson(res, 409, { error: 'This agent is not active.', code: 'AGENT_NOT_ACTIVE' });
+        return true;
+      }
+
+      const governance = await runInTenantTx(pgPool, tenantCtx, tx => ai2Repo.getAgencyAiUsageSummary(tx));
+      costGovernance?.setTenantMonthlyBudget?.({
+        agencyId: agency.id,
+        locationId: activeLocation.id,
+        budgetMicrocents: governance.monthlyBudgetMicrocents
+      });
+      if (governance.hardLimit && governance.spentMicrocents >= governance.monthlyBudgetMicrocents) {
+        sendJson(res, 402, {
+          error: 'The agency monthly AI budget has been reached. Execution is blocked by the persisted agency policy.',
+          code: 'AI_BUDGET_EXCEEDED',
+          governance
+        });
         return true;
       }
 
