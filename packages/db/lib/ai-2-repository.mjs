@@ -266,7 +266,7 @@ export function createAi2Repository() {
         updated_at: null
       };
       const usage = usageResult.rows[0] || {
-        month_start: new Date(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1),
+        month_start: new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1)),
         input_tokens: 0,
         output_tokens: 0,
         embedding_tokens: 0,
