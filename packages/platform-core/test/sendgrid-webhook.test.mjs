@@ -36,12 +36,26 @@ test('SendGrid event normalization extracts tenant metadata without inferring it
     custom_args: {
       operza_agency_id: '11111111-1111-4111-8111-111111111111',
       operza_location_id: '22222222-2222-4222-8222-222222222222',
-      operza_contact_id: '33333333-3333-4333-8333-333333333333'
+      operza_contact_id: '33333333-3333-4333-8333-333333333333',
+      operza_message_id: '44444444-4444-4444-8444-444444444444'
     }
   });
   assert.equal(valid.correlated, true);
   assert.equal(valid.email, 'person@example.com');
   assert.equal(valid.tenantId, '11111111-1111-4111-8111-111111111111');
+  assert.equal(valid.messageId, '44444444-4444-4444-8444-444444444444');
+
+  const tenantMessageOnly = normaliseSendGridEvent({
+    sg_event_id: 'event-2',
+    event: 'delivered',
+    custom_args: {
+      operza_agency_id: '11111111-1111-4111-8111-111111111111',
+      operza_location_id: '22222222-2222-4222-8222-222222222222',
+      operza_message_id: '44444444-4444-4444-8444-444444444444'
+    }
+  });
+  assert.equal(tenantMessageOnly.correlated, true);
+  assert.equal(tenantMessageOnly.contactId, '');
 
   const missingTenant = normaliseSendGridEvent({
     sg_message_id: 'message-1',
