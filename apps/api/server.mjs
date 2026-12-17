@@ -6155,15 +6155,139 @@ const server = createServer(async (req, res) => {
         p => p.id === postId && p.agencyId === agency.id && p.locationId === activeLocation.id
       );
       if (!post) return sendJson(res, 404, { error: 'Social post not found', code: 'SOCIAL_POST_NOT_FOUND' });
+      if (post.status === 'published') {
+        return sendJson(res, 200, { success: true, post, deduplicated: true });
+      }
+      if (post.publicationIndeterminate) {
+        return sendJson(res, 409, {
+          error: 'A prior publish request had an indeterminate result. Verify the post in Meta Business Suite before retrying.',
+          code: 'SOCIAL_PUBLICATION_INDETERMINATE',
+          platform: post.publicationIndeterminate
+        });
+      }
 
-      // No production social publisher is configured in this server. Never turn
-      // a draft into a "published" post or fabricate engagement metrics.
-      return sendJson(res, 503, {
-        error: 'No verified social publishing provider is connected to this workspace. Connect and verify a supported provider before publishing.',
-        code: 'SOCIAL_PROVIDER_UNAVAILABLE',
-        status: post.status || 'draft',
-        requestedPlatforms: Array.isArray(post.platforms) ? post.platforms : []
+      const requestedPlatforms = [...new Set(
+        (Array.isArray(post.platforms) ? post.platforms : [])
+          .map(platform => String(platform).toLowerCase())
+          .filter(Boolean)
+      )];
+      if (!requestedPlatforms.length) {
+        return sendJson(res, 400, { error: 'Select at least one social platform.', code: 'SOCIAL_PLATFORM_REQUIRED' });
+      }
+      const unsupported = requestedPlatforms.filter(platform => !['facebook', 'instagram'].includes(platform));
+      if (unsupported.length) {
+        return sendJson(res, 501, {
+          error: 'This workspace currently has a verified publishing adapter for Facebook Pages and Instagram Business only.',
+          code: 'SOCIAL_PLATFORM_UNSUPPORTED',
+          unsupportedPlatforms: unsupported
+        });
+      }
+
+      const integration = (state.records.integrations?.[agency.id] || []).find(item =>
+        item.id === 'meta_social' &&
+        item.connected === true &&
+        item.status === 'connected' &&
+        item.verifiedAt &&
+        item.config?.secretRef
+      );
+      if (!integration || !secretResolver) {
+        return sendJson(res, 503, {
+          error: 'Connect and verify Meta Social in Workspace Integrations before publishing.',
+          code: 'SOCIAL_PROVIDER_UNAVAILABLE',
+          status: post.status || 'draft'
+        });
+      }
+      const adapter = providerAdapterRegistry.get('social.meta');
+      if (!adapter || typeof adapter.dispatch !== 'function') {
+        return sendJson(res, 501, { error: 'Meta Social publishing adapter is unavailable.', code: 'SOCIAL_ADAPTER_UNAVAILABLE' });
+      }
+
+      let accessToken;
+      try {
+        accessToken = await secretResolver.resolve(integration.config.secretRef);
+      } catch (error) {
+        return sendJson(res, 503, {
+          error: 'The Meta Social access token could not be resolved from the workspace vault.',
+          code: error.code || 'SOCIAL_CREDENTIAL_UNAVAILABLE'
+        });
+      }
+      if (typeof accessToken !== 'string' || accessToken.length < 20) {
+        return sendJson(res, 503, { error: 'A valid Meta Page access token is not stored for this workspace.', code: 'SOCIAL_CREDENTIAL_UNAVAILABLE' });
+      }
+
+      post.providerReceipts = post.providerReceipts && typeof post.providerReceipts === 'object'
+        ? post.providerReceipts
+        : {};
+      const outcomes = [];
+      for (const platform of requestedPlatforms) {
+        if (post.providerReceipts[platform]?.providerPostId) {
+          outcomes.push({ platform, ok: true, deduplicated: true, ...post.providerReceipts[platform] });
+          continue;
+        }
+        const result = await adapter.dispatch({
+          secret: accessToken,
+          config: {
+            pageId: integration.config.pageId || integration.config.accountId,
+            instagramBusinessId: integration.config.instagramBusinessId
+          },
+          tenantId: agency.id,
+          locationId: activeLocation.id,
+          payload: {
+            platform,
+            body: String(post.body || ''),
+            imageUrl: post.imageUrl || null,
+            link: post.link || null
+          },
+          fetchFn: globalThis.fetch
+        });
+        if (!result.ok) {
+          if (result.indeterminate) {
+            post.publicationIndeterminate = platform;
+            post.updatedAt = new Date().toISOString();
+            await saveState();
+            return sendJson(res, 409, {
+              error: 'The provider outcome is indeterminate. The platform was not marked as published; reconcile the result in Meta before retrying.',
+              code: 'SOCIAL_PUBLICATION_INDETERMINATE',
+              platform,
+              completed: outcomes
+            });
+          }
+          return sendJson(res, result.httpStatus >= 400 ? result.httpStatus : 502, {
+            error: result.error || 'Meta rejected the social post.',
+            code: result.code || 'SOCIAL_PUBLISH_FAILED',
+            platform,
+            completed: outcomes,
+            status: post.status || 'draft'
+          });
+        }
+        post.providerReceipts[platform] = {
+          provider: result.provider,
+          providerPostId: result.providerPostId,
+          providerContainerId: result.providerContainerId || null,
+          acceptedAt: new Date().toISOString()
+        };
+        post.updatedAt = new Date().toISOString();
+        await saveState();
+        outcomes.push({ platform, ok: true, ...post.providerReceipts[platform] });
+      }
+
+      post.status = 'published';
+      post.publishedAt = new Date().toISOString();
+      post.publicationIndeterminate = null;
+      post.lastPublishResults = outcomes;
+      post.updatedAt = new Date().toISOString();
+      await saveState();
+      auditLog('social.post.published', actor, {
+        postId,
+        platforms: requestedPlatforms,
+        providerPostIds: outcomes.map(item => item.providerPostId).filter(Boolean)
       });
+      broadcast('social.post.published', {
+        id: post.id,
+        platforms: requestedPlatforms,
+        publishedAt: post.publishedAt
+      });
+      return sendJson(res, 200, { success: true, post, results: outcomes });
     }
 
     // ═════════════════════════════════════════════════════════════
