@@ -17,9 +17,7 @@ CREATE TABLE IF NOT EXISTS email_delivery_events (
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (agency_id, location_id, id),
   UNIQUE (agency_id, location_id, provider, provider_event_id),
-  FOREIGN KEY (agency_id, location_id) REFERENCES locations(agency_id, id) ON DELETE CASCADE,
-  FOREIGN KEY (agency_id, location_id, message_id)
-    REFERENCES messages(agency_id, location_id, id) ON DELETE SET NULL
+  FOREIGN KEY (agency_id, location_id) REFERENCES locations(agency_id, id) ON DELETE CASCADE
 );
 
 CREATE INDEX IF NOT EXISTS email_delivery_events_message_idx
