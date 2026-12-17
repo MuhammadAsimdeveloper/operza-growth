@@ -62,7 +62,7 @@ jobs:
         run: node --test apps/api/test/zapier-authz.test.mjs apps/api/test/zapier-endpoints.test.mjs
 
       - name: AI Studio API & Agent Configuration Regression Tests
-        run: node --test apps/api/test/ai2-route-wiring.test.mjs apps/web/test/ai-studio-utils.test.mjs
+        run: node --test apps/api/test/ai2-route-wiring.test.mjs apps/api/test/v2-route-wiring.test.mjs apps/web/test/ai-studio-utils.test.mjs packages/platform-core/test/agent-runtime-governed-execution.test.mjs packages/platform-core/test/forms-scoring.test.mjs
 
       - name: Zero-Trust Security Coverage Gate
         run: node scripts/security-coverage-gate.mjs
