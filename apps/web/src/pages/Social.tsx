@@ -36,6 +36,8 @@ export default function Social() {
               scheduledAt: p.scheduledAt || new Date().toISOString(),
               likes: Number(p.likes) || 0,
               comments: Number(p.comments) || 0,
+              imageUrl: p.imageUrl || '',
+              link: p.link || '',
             },
           });
         }
@@ -229,6 +231,8 @@ export default function Social() {
                 scheduledAt: post.scheduledAt,
                 likes: 0,
                 comments: 0,
+                imageUrl: post.imageUrl || '',
+                link: post.link || '',
               });
               if (res?.id) finalId = res.id;
             } catch (err) {
@@ -247,6 +251,8 @@ function Composer({ onClose, onSave }: { onClose: () => void; onSave: (post: Soc
   const [body, setBody] = useState('');
   const [selected, setSelected] = useState<SocialPost['platforms']>(['facebook']);
   const [when, setWhen] = useState(toDateTimeInput(new Date(Date.now() + 86_400_000)));
+  const [imageUrl, setImageUrl] = useState('');
+  const [link, setLink] = useState('');
 
   const toggle = (platform: SocialPost['platforms'][number]) =>
     setSelected((prev) => (prev.includes(platform) ? prev.filter((p) => p !== platform) : [...prev, platform]));
@@ -272,6 +278,8 @@ function Composer({ onClose, onSave }: { onClose: () => void; onSave: (post: Soc
                 scheduledAt: new Date(when).toISOString(),
                 likes: 0,
                 comments: 0,
+                imageUrl: imageUrl.trim() || undefined,
+                link: link.trim() || undefined,
               })
             }
           >
@@ -308,6 +316,14 @@ function Composer({ onClose, onSave }: { onClose: () => void; onSave: (post: Soc
           autoFocus
         />
         <span className="hint">{body.length} characters</span>
+        <label className="field" style={{ marginTop: 12 }}>
+          <span>Image URL (required for Instagram publishing)</span>
+          <input className="input" type="url" value={imageUrl} onChange={(event) => setImageUrl(event.target.value)} placeholder="https://cdn.example.com/image.jpg" />
+        </label>
+        <label className="field" style={{ marginTop: 10 }}>
+          <span>Link preview (Facebook only)</span>
+          <input className="input" type="url" value={link} onChange={(event) => setLink(event.target.value)} placeholder="https://example.com/article" />
+        </label>
       </div>
       <div className="field">
         <label>Channels</label>
