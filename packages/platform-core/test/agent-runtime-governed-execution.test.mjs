@@ -181,3 +181,62 @@ test('bounded agent runtime stops on approval proposals and never asks the model
   assert.equal(modelCalls, 1);
   assert.equal(costGovernance.recorded.length, 1);
 });
+
+test('bounded runtime only forwards approval evidence for the exact same canonical tool arguments', async () => {
+  const { createHash } = await import('node:crypto');
+  const args = { amountCents: 1000, invoiceId: 'inv-1' };
+  const stable = '{"amountCents":1000,"invoiceId":"inv-1"}';
+  const inputDigest = createHash('sha256').update(stable).digest('hex');
+  const observed = [];
+  const runtime = createBoundedAgentRuntime({
+    providerGateway: {
+      async complete() {
+        return { content: '', toolCalls: [{ name: 'finance.issue_refund', arguments: args }], usage: {} };
+      }
+    },
+    toolRegistry: {
+      listTools: () => [{ id: 'finance.issue_refund', name: 'Refund', riskClass: 'financial_operation', inputSchema: { type: 'object', properties: { amountCents: { type: 'number' }, invoiceId: { type: 'string' } } } }],
+      async authorizeAndExecute(input) {
+        observed.push(input.approvalEvidence);
+        return input.approvalEvidence
+          ? { status: 'executed', ok: true }
+          : { status: 'proposal_required', ok: false, code: 'HUMAN_APPROVAL_REQUIRED' };
+      }
+    },
+    costGovernance: createCostGovernance()
+  });
+
+  const approved = await runtime.runAgent({
+    agentConfig: { provider: 'test', model: 'test', allowedTools: ['finance.issue_refund'] },
+    messages: [{ role: 'user', content: 'Issue this refund.' }],
+    actor: { id: 'approver-1', role: 'admin' },
+    tenantContext: { agencyId: 'agency-1', locationId: 'location-1' },
+    approvalEvidenceByTool: {
+      'finance.issue_refund': [{
+        toolId: 'finance.issue_refund',
+        inputDigest,
+        status: 'approved',
+        approvedByActorId: 'approver-1'
+      }]
+    }
+  });
+  assert.equal(approved.toolCalls[0].status, 'executed');
+  assert.equal(observed[0].inputDigest, undefined);
+
+  const mismatch = await runtime.runAgent({
+    agentConfig: { provider: 'test', model: 'test', allowedTools: ['finance.issue_refund'] },
+    messages: [{ role: 'user', content: 'Issue a different refund.' }],
+    actor: { id: 'approver-1', role: 'admin' },
+    tenantContext: { agencyId: 'agency-1', locationId: 'location-1' },
+    approvalEvidenceByTool: {
+      'finance.issue_refund': [{
+        toolId: 'finance.issue_refund',
+        inputDigest: '0'.repeat(64),
+        status: 'approved',
+        approvedByActorId: 'approver-1'
+      }]
+    }
+  });
+  assert.equal(mismatch.status, 'awaiting_approval');
+  assert.equal(observed[1], null);
+});
