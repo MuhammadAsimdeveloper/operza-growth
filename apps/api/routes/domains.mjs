@@ -6,7 +6,7 @@
 
 import { runInTenantTx } from '../../../packages/db/lib/tenant-tx.mjs';
 import { checkActorPermission } from '../../../packages/platform-core/src/security/route-authz.mjs';
-import { normaliseDnsAuthRecords, verifyEmailAuthDnsRecords } from '../../../packages/platform-core/src/communications/email-auth-dns.mjs';
+import { normaliseEmailDomain, normaliseDnsAuthRecords, verifyEmailAuthDnsRecords } from '../../../packages/platform-core/src/communications/email-auth-dns.mjs';
 import { createCustomDomainsRepository } from '../../../packages/db/lib/custom-domains-repository.mjs';
 import { createSiteVersionsRepository } from '../../../packages/db/lib/site-versions-repository.mjs';
 import { createSslProvisioningAdapter, resolvePublicHost } from '../../../packages/platform-core/src/domains/custom-domains.mjs';
@@ -71,7 +71,7 @@ export function createDomainsRoutes({
         const body = await readBody(req);
         try {
           const records = normaliseDnsAuthRecords(body?.domain, body?.requiredRecords);
-          const domain = records[0] ? records[0].host.split('.').slice(-Math.max(2, String(body.domain).split('.').length)).join('.') : '';
+          const domain = normaliseEmailDomain(body?.domain);
           const saved = await runInTenantTx(pgPool, tenantCtx, async tx => {
             const result = await tx.query(
               `INSERT INTO email_auth_domains (
