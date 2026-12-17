@@ -185,11 +185,12 @@ export function AiStudio2Panel() {
     setNotice(null);
     try {
       const payload = buildAiAgentPayload({ ...draft, models });
-      await request('/api/ai/v2/agents', {
+      const saved = await request<{ agent?: { id: string } }>('/api/ai/v2/agents', {
         method: 'POST',
         body: JSON.stringify(payload)
       });
       await queryClient.invalidateQueries({ queryKey: ['ai', 'v2', 'agents'] });
+      if (saved.agent?.id) setSelectedAgentId(saved.agent.id);
       setDraft(INITIAL_DRAFT);
       setCreateOpen(false);
       setNotice('Agent configuration saved to this workspace.');
