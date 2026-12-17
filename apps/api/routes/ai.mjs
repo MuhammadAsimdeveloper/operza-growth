@@ -17,7 +17,10 @@ export function createAiPlatformRoutes({
   auditLog
 } = {}) {
   return async function handleAiPlatformRoute({ method, pathname, req, res, agency, activeLocation, actor, pgPool }) {
-    if (await handleAi2Routes(req, res, { method, pathname, actor, agency, activeLocation, pgPool, readBody, sendJson, auditLog, runtime })) {
+    if (await handleAi2Routes(req, res, {
+      method, pathname, actor, agency, activeLocation, pgPool, readBody, sendJson,
+      auditLog, runtime, aiProviderGateway: providerGateway, toolRegistry, costGovernance
+    })) {
       return true;
     }
     const agencyId = agency?.id;
