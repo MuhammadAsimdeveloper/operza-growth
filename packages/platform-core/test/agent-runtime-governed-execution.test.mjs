@@ -188,10 +188,15 @@ test('bounded runtime only forwards approval evidence for the exact same canonic
   const stable = '{"amountCents":1000,"invoiceId":"inv-1"}';
   const inputDigest = createHash('sha256').update(stable).digest('hex');
   const observed = [];
+  let providerCalls = 0;
   const runtime = createBoundedAgentRuntime({
     providerGateway: {
       async complete() {
-        return { content: '', toolCalls: [{ name: 'finance.issue_refund', arguments: args }], usage: {} };
+        providerCalls += 1;
+        if (providerCalls === 1 || providerCalls === 3) {
+          return { content: '', toolCalls: [{ name: 'finance.issue_refund', arguments: args }], usage: {} };
+        }
+        return { content: 'Done.', toolCalls: [], usage: {} };
       }
     },
     toolRegistry: {
@@ -221,7 +226,8 @@ test('bounded runtime only forwards approval evidence for the exact same canonic
     }
   });
   assert.equal(approved.toolCalls[0].status, 'executed');
-  assert.equal(observed[0].inputDigest, undefined);
+  assert.equal(approved.status, 'completed');
+  assert.equal(observed[0].inputDigest, inputDigest);
 
   const mismatch = await runtime.runAgent({
     agentConfig: { provider: 'test', model: 'test', allowedTools: ['finance.issue_refund'] },
