@@ -9,6 +9,7 @@ import { createAi2Repository } from '../../../packages/db/lib/ai-2-repository.mj
 import { createModelRouterV2 } from '../../../packages/platform-core/src/ai/model-router-v2.mjs';
 import { SPECIALIZED_AGENTS, validateAgentPlan } from '../../../packages/platform-core/src/ai/agent-orchestrator-v2.mjs';
 import { runAiEvaluationSuiteV2 } from '../../../packages/platform-core/src/ai/eval-suite-v2.mjs';
+import { checkActorPermission } from '../../../packages/platform-core/src/security/route-authz.mjs';
 
 const ai2Repo = createAi2Repository();
 const modelRouter = createModelRouterV2();
@@ -21,6 +22,10 @@ export async function handleAi2Routes(req, res, ctx) {
   }
 
   const subPath = pathname.replace(/^\/api\/ai\/v2/, '');
+  if (!agency?.id || !activeLocation?.id || !actor) {
+    sendJson(res, 401, { error: 'Authenticated agency and location context required', code: 'TENANT_CONTEXT_REQUIRED' });
+    return true;
+  }
   const tenantCtx = {
     agencyId: agency?.id,
     locationId: activeLocation?.id,
@@ -28,16 +33,172 @@ export async function handleAi2Routes(req, res, ctx) {
   };
 
   if (method === 'GET' && subPath === '/models') {
-    sendJson(res, 200, { models: modelRouter.listModels() });
+    if (!checkActorPermission(actor, 'ai:read', ['ai:agents:manage'])) {
+      sendJson(res, 403, { error: 'AI read permission required', code: 'FORBIDDEN' });
+      return true;
+    }
+    sendJson(res, 200, { models: (ctx.modelRouter || modelRouter).listModels() });
     return true;
   }
 
   if (method === 'GET' && subPath === '/specialists') {
+    if (!checkActorPermission(actor, 'ai:read', ['ai:agents:manage'])) {
+      sendJson(res, 403, { error: 'AI read permission required', code: 'FORBIDDEN' });
+      return true;
+    }
     sendJson(res, 200, { specialists: Object.values(SPECIALIZED_AGENTS) });
     return true;
   }
 
+  const executeAgentMatch = subPath.match(/^\/agents\/([a-zA-Z0-9_-]{1,120})\/run$/);
+  if (method === 'POST' && executeAgentMatch) {
+    if (!checkActorPermission(actor, 'ai:read', ['ai:agents:manage'])) {
+      sendJson(res, 403, { error: 'AI execution permission required', code: 'FORBIDDEN' });
+      return true;
+    }
+    if (!pgPool) {
+      sendJson(res, 503, { error: 'Agent execution requires durable PostgreSQL storage.', code: 'AI_STUDIO_STORAGE_UNAVAILABLE' });
+      return true;
+    }
+    if (!ctx.runtime || typeof ctx.runtime.runAgent !== 'function') {
+      sendJson(res, 503, { error: 'The bounded AI runtime is not configured.', code: 'AI_RUNTIME_UNAVAILABLE' });
+      return true;
+    }
+
+    const body = await readBody(req);
+    const inputMessages = Array.isArray(body?.messages) ? body.messages : [];
+    const messages = inputMessages
+      .filter((message) => message && ['user', 'assistant'].includes(message.role) && typeof message.content === 'string')
+      .slice(-40);
+    const lastUserMessage = [...messages].reverse().find((message) => message.role === 'user');
+    if (!lastUserMessage || lastUserMessage.content.trim().length === 0 || lastUserMessage.content.length > 16_000) {
+      sendJson(res, 400, { error: 'Provide a non-empty user message (maximum 16,000 characters).', code: 'INVALID_AGENT_INPUT' });
+      return true;
+    }
+
+    try {
+      const agent = await runInTenantTx(pgPool, tenantCtx, tx => ai2Repo.getAgent(tx, { id: executeAgentMatch[1] }));
+      if (!agent) {
+        sendJson(res, 404, { error: 'Agent not found in the active workspace.', code: 'AGENT_NOT_FOUND' });
+        return true;
+      }
+      if (agent.status !== 'active') {
+        sendJson(res, 409, { error: 'This agent is not active.', code: 'AGENT_NOT_ACTIVE' });
+        return true;
+      }
+
+      const provider = String(agent.provider || 'local_embedded');
+      const model = String(agent.model || 'operza-deterministic-v1');
+      const run = await runInTenantTx(pgPool, tenantCtx, tx => ai2Repo.createExecutionRun(tx, {
+        agentId: agent.id,
+        userId: tenantCtx.actorId,
+        provider,
+        model
+      }));
+
+      const parseJsonArray = (value) => {
+        if (Array.isArray(value)) return value;
+        if (typeof value === 'string') {
+          try { const parsed = JSON.parse(value); return Array.isArray(parsed) ? parsed : []; } catch { return []; }
+        }
+        return [];
+      };
+      const agentConfig = {
+        id: agent.id,
+        name: agent.name,
+        persona: agent.persona,
+        systemPrompt: agent.system_prompt || '',
+        provider,
+        model,
+        maxSteps: agent.max_steps,
+        maxTokensPerRun: agent.max_tokens_per_run,
+        allowedTools: parseJsonArray(agent.allowed_tools),
+        guardrails: agent.guardrails || {}
+      };
+
+      let result;
+      try {
+        result = await ctx.runtime.runAgent({
+          runId: run.id,
+          agentConfig,
+          messages,
+          actor,
+          tenantContext: { agencyId: agency.id, locationId: activeLocation.id }
+        });
+      } catch (error) {
+        result = {
+          ok: false,
+          runId: run.id,
+          status: 'failed',
+          code: error?.code || 'AGENT_EXECUTION_FAILED',
+          message: String(error?.message || 'Agent execution failed').slice(0, 500),
+          stepsCount: 0,
+          toolCalls: []
+        };
+      }
+
+      const stored = await runInTenantTx(pgPool, tenantCtx, async tx => {
+        for (let index = 0; index < (result.toolCalls || []).length; index += 1) {
+          const call = result.toolCalls[index];
+          await ai2Repo.recordToolCall(tx, {
+            runId: run.id,
+            toolName: call.toolId,
+            riskLevel: call.riskClass || 'read_only',
+            idempotencyKey: call.idempotencyKey || (run.id + ':' + index + ':' + call.toolId),
+            status: call.status,
+            code: call.code,
+            durationMs: call.durationMs
+          });
+        }
+        const updatedRun = await ai2Repo.finishExecutionRun(tx, {
+          runId: run.id,
+          status: result.status,
+          stepsCount: result.stepsCount,
+          inputTokens: result.usage?.inputTokens,
+          outputTokens: result.usage?.outputTokens,
+          estimatedCostMicrocents: result.usage?.estimatedCostMicrocents,
+          durationMs: result.durationMs,
+          errorCode: result.code,
+          citations: result.citations || []
+        });
+        if (result.usage) {
+          await ai2Repo.recordUsageEvent(tx, {
+            userId: tenantCtx.actorId,
+            agentId: agent.id,
+            runId: run.id,
+            provider,
+            model,
+            requestType: 'chat',
+            inputTokens: result.usage.inputTokens,
+            outputTokens: result.usage.outputTokens,
+            estimatedCostMicrocents: result.usage.estimatedCostMicrocents,
+            actualProviderCostMicrocents: result.usage.actualProviderCostMicrocents
+          });
+        }
+        return updatedRun;
+      });
+
+      auditLog?.('ai.v2.agent_run_finished', actor, { agentId: agent.id, runId: run.id, status: result.status });
+      sendJson(res, result.ok ? 200 : (result.status === 'budget_exceeded' ? 402 : 502), {
+        run: stored,
+        result
+      });
+      return true;
+    } catch (error) {
+      sendJson(res, 500, { error: error.message || 'Agent execution could not be persisted.', code: error.code || 'AGENT_EXECUTION_ERROR' });
+      return true;
+    }
+  }
+
   if (subPath === '/agents') {
+    if (method === 'POST' && !checkActorPermission(actor, 'ai:agents:manage')) {
+      sendJson(res, 403, { error: 'AI agent management permission required', code: 'FORBIDDEN' });
+      return true;
+    }
+    if (method === 'GET' && !checkActorPermission(actor, 'ai:read', ['ai:agents:manage'])) {
+      sendJson(res, 403, { error: 'AI read permission required', code: 'FORBIDDEN' });
+      return true;
+    }
     if (!pgPool) {
       if (method === 'GET') {
         sendJson(res, 200, { agents: [], persistence: { mode: 'json', available: false, required: 'postgres' } });
@@ -64,6 +225,14 @@ export async function handleAi2Routes(req, res, ctx) {
   }
 
   if (subPath === '/runs') {
+    if (method === 'POST' && !checkActorPermission(actor, 'ai:agents:manage')) {
+      sendJson(res, 403, { error: 'AI agent management permission required', code: 'FORBIDDEN' });
+      return true;
+    }
+    if (method === 'GET' && !checkActorPermission(actor, 'ai:read', ['ai:agents:manage'])) {
+      sendJson(res, 403, { error: 'AI read permission required', code: 'FORBIDDEN' });
+      return true;
+    }
     if (!pgPool) {
       if (method === 'GET') {
         sendJson(res, 200, { runs: [], persistence: { mode: 'json', available: false, required: 'postgres' } });
@@ -105,6 +274,14 @@ export async function handleAi2Routes(req, res, ctx) {
   }
 
   if (subPath === '/memories') {
+    if (method === 'POST' && !checkActorPermission(actor, 'ai:agents:manage', ['ai:governance:manage'])) {
+      sendJson(res, 403, { error: 'AI memory management permission required', code: 'FORBIDDEN' });
+      return true;
+    }
+    if (method === 'GET' && !checkActorPermission(actor, 'ai:memory:read', ['ai:agents:manage'])) {
+      sendJson(res, 403, { error: 'AI memory read permission required', code: 'FORBIDDEN' });
+      return true;
+    }
     if (!pgPool) {
       if (method === 'GET') {
         sendJson(res, 200, { memories: [], persistence: { mode: 'json', available: false, required: 'postgres' } });
@@ -136,6 +313,10 @@ export async function handleAi2Routes(req, res, ctx) {
   }
 
   if (method === 'POST' && subPath === '/evals/run') {
+    if (!checkActorPermission(actor, 'ai:governance:manage', ['ai:agents:manage'])) {
+      sendJson(res, 403, { error: 'AI governance permission required', code: 'FORBIDDEN' });
+      return true;
+    }
     const evalResult = runAiEvaluationSuiteV2();
     if (pgPool) {
       const saved = await runInTenantTx(pgPool, tenantCtx, tx => ai2Repo.recordEvalRun(tx, evalResult));
