@@ -83,6 +83,7 @@ export async function handleFormsRoutes(req, res, ctx) {
     sendJson(res, 200, {
       id: form.id,
       name: form.name,
+      kind: form.kind || 'form',
       fields: form.fields,
       description: form.description,
       completion: form.completion
