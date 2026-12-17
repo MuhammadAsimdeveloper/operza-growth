@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { request } from '../lib/api';
 import { Badge, EmptyState } from './ui';
@@ -47,6 +47,22 @@ interface RunRow {
   duration_ms?: number;
   error_code?: string;
   created_at: string;
+}
+interface AgencyAiGovernance {
+  month: string;
+  monthlyBudgetMicrocents: number;
+  spentMicrocents: number;
+  remainingMicrocents: number;
+  usagePercent: number;
+  alertThresholdPercent: number;
+  hardLimit: boolean;
+  inputTokens: number;
+  outputTokens: number;
+  embeddingTokens: number;
+  voiceSeconds: number;
+  events: number;
+  updatedBy?: string | null;
+  updatedAt?: string | null;
 }
 interface MemoryRow {
   id: string;
@@ -125,6 +141,12 @@ export function AiStudio2Panel() {
   const [evalRunning, setEvalRunning] = useState(false);
   const [evalError, setEvalError] = useState<string | null>(null);
   const [evalSummary, setEvalSummary] = useState<{ passed: boolean; passedCases: number; totalCases: number } | null>(null);
+  const [budgetDraft, setBudgetDraft] = useState('50');
+  const [budgetAlertDraft, setBudgetAlertDraft] = useState('80');
+  const [budgetHardLimitDraft, setBudgetHardLimitDraft] = useState(true);
+  const [savingBudget, setSavingBudget] = useState(false);
+  const [budgetError, setBudgetError] = useState<string | null>(null);
+  const [budgetNotice, setBudgetNotice] = useState<string | null>(null);
 
   const modelsQuery = useQuery<{ models?: ModelEntry[] }>({
     queryKey: ['ai', 'v2', 'models'],
@@ -142,6 +164,10 @@ export function AiStudio2Panel() {
     queryKey: ['ai', 'v2', 'runs'],
     queryFn: () => request('/api/ai/v2/runs')
   });
+  const governanceQuery = useQuery<{ governance?: AgencyAiGovernance; persistence?: PersistenceState }>({
+    queryKey: ['ai', 'v2', 'usage'],
+    queryFn: () => request('/api/ai/v2/usage')
+  });
   const memoriesQuery = useQuery<{ memories?: MemoryRow[]; persistence?: PersistenceState }>({
     queryKey: ['ai', 'v2', 'memories'],
     queryFn: () => request('/api/ai/v2/memories')
@@ -151,7 +177,15 @@ export function AiStudio2Panel() {
   const agents = agentsQuery.data?.agents ?? [];
   const runs = runsQuery.data?.runs ?? [];
   const memories = memoriesQuery.data?.memories ?? [];
-  const persistence = agentsQuery.data?.persistence ?? runsQuery.data?.persistence ?? memoriesQuery.data?.persistence;
+  const governance = governanceQuery.data?.governance || null;
+  const persistence = agentsQuery.data?.persistence ?? runsQuery.data?.persistence ?? memoriesQuery.data?.persistence ?? governanceQuery.data?.persistence;
+
+  useEffect(() => {
+    if (!governance) return;
+    setBudgetDraft((governance.monthlyBudgetMicrocents / 1_000_000).toFixed(2));
+    setBudgetAlertDraft(String(governance.alertThresholdPercent));
+    setBudgetHardLimitDraft(governance.hardLimit);
+  }, [governance]);
   const storageUnavailable = persistence?.available === false;
   const selectedModel = models.find((model) => model.modelId === draft.modelId);
   const selectedAgent = agents.find((agent) => agent.id === selectedAgentId) || null;
@@ -252,6 +286,39 @@ export function AiStudio2Panel() {
       setAgentRunError(errorMessage(error));
     } finally {
       setRunningAgent(false);
+    }
+  };
+
+  const handleSaveBudget = async (event: FormEvent) => {
+    event.preventDefault();
+    const monthlyBudget = Number(budgetDraft);
+    const alertThreshold = Number(budgetAlertDraft);
+    if (!Number.isFinite(monthlyBudget) || monthlyBudget < 0 || monthlyBudget > 9_000_000) {
+      setBudgetError('Enter a monthly budget between $0 and $9,000,000.');
+      return;
+    }
+    if (!Number.isInteger(alertThreshold) || alertThreshold < 1 || alertThreshold > 100) {
+      setBudgetError('Alert threshold must be between 1 and 100 percent.');
+      return;
+    }
+    setSavingBudget(true);
+    setBudgetError(null);
+    setBudgetNotice(null);
+    try {
+      await request('/api/ai/v2/budget', {
+        method: 'PUT',
+        body: JSON.stringify({
+          monthlyBudgetMicrocents: Math.round(monthlyBudget * 1_000_000),
+          alertThresholdPercent: alertThreshold,
+          hardLimit: budgetHardLimitDraft
+        })
+      });
+      await queryClient.invalidateQueries({ queryKey: ['ai', 'v2', 'usage'] });
+      setBudgetNotice('Agency AI budget updated. The hard limit is enforced before saved-agent execution.');
+    } catch (error) {
+      setBudgetError(errorMessage(error));
+    } finally {
+      setSavingBudget(false);
     }
   };
 
@@ -659,6 +726,46 @@ export function AiStudio2Panel() {
 
       {tab === 'evals' && (
         <div className="ai-studio__content">
+          <section className="ai-studio__editor ai-studio__budget">
+            <div className="ai-studio__section-head">
+              <div><h3>Agency AI usage &amp; budget</h3><p>Shared monthly usage across every workspace in this agency. Values persist in PostgreSQL.</p></div>
+              <Badge tone={governance && governance.usagePercent >= governance.alertThresholdPercent ? 'amber' : 'green'}>
+                {governance ? governance.usagePercent.toFixed(1) + '% used' : 'Loading usage'}
+              </Badge>
+            </div>
+            {governance ? (
+              <>
+                <div className="ai-studio__usage-grid">
+                  <div><span>Spent this month</span><strong>{formatMicrocentsUsd(governance.spentMicrocents)}</strong></div>
+                  <div><span>Monthly allowance</span><strong>{formatMicrocentsUsd(governance.monthlyBudgetMicrocents)}</strong></div>
+                  <div><span>Remaining</span><strong>{formatMicrocentsUsd(governance.remainingMicrocents)}</strong></div>
+                </div>
+                <div className="ai-studio__usage-track" role="progressbar" aria-valuemin={0} aria-valuemax={100}
+                  aria-valuenow={Math.min(100, governance.usagePercent)} aria-label="Agency AI budget usage">
+                  <span style={{ width: Math.min(100, governance.usagePercent) + '%' }} />
+                </div>
+                <div className="ai-studio__muted">
+                  {governance.events} recorded requests · {governance.inputTokens.toLocaleString()} input tokens · {governance.outputTokens.toLocaleString()} output tokens · {governance.voiceSeconds.toLocaleString()} voice seconds
+                </div>
+              </>
+            ) : (
+              <div className="callout callout--warn">Usage is unavailable until PostgreSQL and the AI usage governance migration are ready.</div>
+            )}
+            <form onSubmit={handleSaveBudget} className="ai-studio__form-grid" style={{ marginTop: 14 }}>
+              <label className="field"><span>Monthly budget (USD)</span><input className="input" type="number" min="0" max="9000000" step="0.01" value={budgetDraft} onChange={(event) => setBudgetDraft(event.target.value)} /></label>
+              <label className="field"><span>Alert threshold (%)</span><input className="input" type="number" min="1" max="100" step="1" value={budgetAlertDraft} onChange={(event) => setBudgetAlertDraft(event.target.value)} /></label>
+              <label className="field ai-studio__field-wide">
+                <span className="ai-studio__checkbox"><input type="checkbox" checked={budgetHardLimitDraft} onChange={(event) => setBudgetHardLimitDraft(event.target.checked)} /> Block new agent runs at the monthly limit</span>
+              </label>
+              <div className="ai-studio__field-wide ai-studio__actions">
+                {budgetError && <span className="callout callout--danger" role="alert">{budgetError}</span>}
+                {budgetNotice && <span className="callout callout--success" role="status">{budgetNotice}</span>}
+                <button type="submit" className="btn btn--primary" disabled={savingBudget || storageUnavailable}>
+                  {savingBudget ? 'Saving budget…' : 'Save agency AI budget'}
+                </button>
+              </div>
+            </form>
+          </section>
           <div className="ai-studio__section-head">
             <div><h3>Deterministic safety evaluation</h3><p>Run the built-in evaluation suite before relying on agent behaviour.</p></div>
             <button type="button" className="btn btn--primary" onClick={handleRunEval} disabled={evalRunning}>
