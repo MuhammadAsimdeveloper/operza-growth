@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, type ChangeEvent, type ReactElement } from 'react';
-import { api } from '../lib/api';
+import { api, request } from '../lib/api';
 import { simulateWorkflowActions } from '../../../../packages/workflow-engine/src/simulation.mjs';
 import { exportWorkflowPackage, importWorkflowPackage } from '../../../../packages/workflow-engine/src/workflow-package.mjs';
 import { Icon } from '../components/Icon';
@@ -235,6 +235,8 @@ export default function Workflows() {
   const [importFeedback, setImportFeedback] = useState('');
   const [savingWorkflow, setSavingWorkflow] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState<{ success: boolean; message: string } | null>(null);
+  const [aiWorkflowBrief, setAiWorkflowBrief] = useState('');
+  const [generatingAiWorkflow, setGeneratingAiWorkflow] = useState(false);
 
   useEffect(() => {
     const onDown = (e: globalThis.MouseEvent) => {
@@ -324,6 +326,26 @@ export default function Workflows() {
       setSaveFeedback({ success: false, message: err?.message || 'Save failed' });
     } finally {
       setSavingWorkflow(false);
+    }
+  };
+
+  const generateAiWorkflowDraft = async () => {
+    if (generatingAiWorkflow || aiWorkflowBrief.trim().length < 20) return;
+    setGeneratingAiWorkflow(true);
+    setImportFeedback('');
+    try {
+      const response = await request<{ draft: Workflow }>('/api/workflows/ai-draft', {
+        method: 'POST',
+        body: JSON.stringify({ brief: aiWorkflowBrief.trim() })
+      });
+      dispatch({ type: 'workflow/add', workflow: response.draft });
+      setSelectedId(response.draft.id);
+      setAiWorkflowBrief('');
+      setImportFeedback('AI created ' + response.draft.name + ' as a draft. Review every trigger and action before saving or publishing.');
+    } catch (error) {
+      setImportFeedback(error instanceof Error ? error.message : 'AI workflow draft generation failed.');
+    } finally {
+      setGeneratingAiWorkflow(false);
     }
   };
 
@@ -508,6 +530,29 @@ export default function Workflows() {
         <div className="atlas-eyebrow">DURABLE ORCHESTRATION &amp; GOVERNANCE</div>
         <h2>Enterprise Visual Automation Platform</h2>
         <p>Build branchable customer journeys with durable state machines, idempotency keys, action governance, and human-in-the-loop approvals.</p>
+      </section>
+
+      <section className="card" aria-label="AI workflow draft builder" style={{ padding: 16, marginTop: 18 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+          <div>
+            <strong>AI workflow draft</strong>
+            <p className="hint" style={{ margin: '4px 0 10px' }}>Describe the trigger and outcome. Operza generates a validated draft in this editor; it does not publish or execute it.</p>
+          </div>
+        </div>
+        <textarea
+          className="textarea"
+          rows={3}
+          maxLength={5000}
+          value={aiWorkflowBrief}
+          onChange={(event) => setAiWorkflowBrief(event.target.value)}
+          placeholder="When a new lead submits the website form, qualify the lead, apply a tag and create a follow-up task…"
+        />
+        <div className="row row--between" style={{ marginTop: 8 }}>
+          <span className="hint">{aiWorkflowBrief.length}/5000</span>
+          <button className="btn btn--primary btn--sm" type="button" disabled={generatingAiWorkflow || aiWorkflowBrief.trim().length < 20} onClick={() => void generateAiWorkflowDraft()}>
+            {generatingAiWorkflow ? 'Generating…' : 'Generate workflow draft'}
+          </button>
+        </div>
       </section>
 
       <section className="atlas-kpis" aria-label="Workflow metrics">
