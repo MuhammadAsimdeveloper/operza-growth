@@ -12,15 +12,31 @@ export function verifySendGridEventSignature({
   if (!String(signature || '').trim() || !String(timestamp || '').trim()) {
     return { valid: false, code: 'SENDGRID_SIGNATURE_HEADERS_REQUIRED' };
   }
-  if (!String(publicKey || '').includes('BEGIN PUBLIC KEY')) {
+  const publicKeyText = String(publicKey || '').trim();
+  if (!publicKeyText) {
     return { valid: false, code: 'SENDGRID_PUBLIC_KEY_UNCONFIGURED' };
   }
 
   try {
+    let verificationKey;
+    if (publicKeyText.includes('BEGIN PUBLIC KEY')) {
+      verificationKey = publicKeyText;
+    } else {
+      // SendGrid's API/helper returns an SPKI public key encoded as base64 DER.
+      // Reject malformed/non-canonical base64 rather than passing arbitrary input to crypto.
+      const encodedKey = publicKeyText.replace(/\\s+/g, '');
+      const derKey = Buffer.from(encodedKey, 'base64');
+      const canonical = derKey.toString('base64').replace(/=+$/, '');
+      if (derKey.length === 0 || canonical !== encodedKey.replace(/=+$/, '')) {
+        return { valid: false, code: 'SENDGRID_PUBLIC_KEY_INVALID' };
+      }
+      verificationKey = { key: derKey, format: 'der', type: 'spki' };
+    }
+
     const signatureBytes = Buffer.from(String(signature).trim(), 'base64');
     if (!signatureBytes.length) return { valid: false, code: 'SENDGRID_SIGNATURE_INVALID' };
     const signedPayload = Buffer.concat([Buffer.from(String(timestamp), 'utf8'), rawBody]);
-    const valid = verifySignature('sha256', signedPayload, publicKey, signatureBytes);
+    const valid = verifySignature('sha256', signedPayload, verificationKey, signatureBytes);
     return valid
       ? { valid: true }
       : { valid: false, code: 'SENDGRID_SIGNATURE_INVALID' };
