@@ -7084,36 +7084,113 @@ const server = createServer(async (req, res) => {
         sizeKb = body.sizeKb || 24;
       }
 
+      if (!buffer || buffer.length === 0) {
+        return sendJson(res, 400, { error: 'A file payload is required for media storage.', code: 'MEDIA_FILE_REQUIRED' });
+      }
+      if (isStagingOrProd && !mediaObjectStorage) {
+        return sendJson(res, 503, {
+          error: 'Cloud object storage is not configured. Production uploads do not fall back to local disk.',
+          code: 'MEDIA_OBJECT_STORAGE_UNAVAILABLE'
+        });
+      }
+      if (isStagingOrProd && !pgPool) {
+        return sendJson(res, 503, {
+          error: 'PostgreSQL metadata storage is required for production media uploads.',
+          code: 'MEDIA_METADATA_STORAGE_UNAVAILABLE'
+        });
+      }
+
       const assetId = randomUUID();
       state.records.media = state.records.media || [];
+      const extension = path.extname(name).replace(/^\./, '') || 'bin';
+      const objectKey = mediaObjectStorage
+        ? createTenantMediaObjectKey({
+            agencyId: agency.id,
+            locationId: activeLocation.id,
+            assetId,
+            extension
+          })
+        : null;
+      const storageProvider = mediaObjectStorage ? 's3-compatible' : 'local';
+      const sha256 = createHash('sha256').update(buffer).digest('hex');
+      const uploadedAt = new Date().toISOString();
 
-      // Persist binary payload to disk volume
-      const MEDIA_STORAGE_DIR = path.join(dataDir, 'media');
-      await mkdir(MEDIA_STORAGE_DIR, { recursive: true }).catch(() => {});
-      if (buffer) {
-        await writeFile(path.join(MEDIA_STORAGE_DIR, `${assetId}.bin`), buffer);
+      try {
+        if (mediaObjectStorage) {
+          await mediaObjectStorage.putObject({ key: objectKey, body: buffer, contentType: mimeType });
+        } else {
+          const MEDIA_STORAGE_DIR = path.join(dataDir, 'media');
+          await mkdir(MEDIA_STORAGE_DIR, { recursive: true }).catch(() => {});
+          await writeFile(path.join(MEDIA_STORAGE_DIR, `${assetId}.bin`), buffer);
+        }
+
+        if (pgPool) {
+          await runInTenantTx(pgPool, {
+            agencyId: agency.id,
+            locationId: activeLocation.id,
+            actorId: actor?.user?.id || actor?.id || 'system'
+          }, tx => tx.query(
+            `INSERT INTO media_assets (
+              agency_id, location_id, id, name, kind, folder, mime_type,
+              size_bytes, sha256, object_key, storage_provider, scan_status,
+              publicly_accessible, created_by
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'clean',true,$12)`,
+            [
+              tx.agencyId,
+              tx.locationId,
+              assetId,
+              name.slice(0, 255),
+              ['image', 'video', 'document'].includes(kind) ? kind : 'document',
+              folder.slice(0, 120),
+              mimeType,
+              buffer.length,
+              sha256,
+              objectKey || `agencies/${agency.id}/locations/${activeLocation.id}/media/${assetId}.bin`,
+              storageProvider,
+              tx.actorId
+            ]
+          ));
+        }
+      } catch (error) {
+        if (mediaObjectStorage && objectKey) {
+          await mediaObjectStorage.deleteObject({ key: objectKey }).catch(() => {});
+        } else {
+          await unlink(path.join(dataDir, 'media', `${assetId}.bin`)).catch(() => {});
+        }
+        auditLog('media.object_upload_failed', actor, { assetId, code: error.code || 'MEDIA_STORAGE_FAILED' });
+        return sendJson(res, 502, {
+          error: 'Media upload failed before metadata was committed.',
+          code: error.code || 'MEDIA_STORAGE_FAILED'
+        });
       }
 
       const asset = {
         id: assetId,
         agencyId: agency.id,
         locationId: activeLocation.id,
-        name,
-        kind,
-        folder,
+        name: name.slice(0, 255),
+        kind: ['image', 'video', 'document'].includes(kind) ? kind : 'document',
+        folder: folder.slice(0, 120),
         sizeKb,
         mimeType,
+        sha256,
+        storageProvider,
+        objectKey,
+        scanStatus: 'clean',
+        publiclyAccessible: true,
         url: `/api/media/file/${assetId}`,
-        uploadedAt: new Date().toISOString()
+        uploadedAt
       };
 
       state.records.media.push(asset);
       await saveState();
 
-      broadcast('media.uploaded', { asset });
-      auditLog('media.uploaded', actor, { assetId, name, sizeKb });
+      const publicAsset = { ...asset };
+      delete publicAsset.objectKey;
+      broadcast('media.uploaded', { asset: publicAsset });
+      auditLog('media.uploaded', actor, { assetId, name, sizeKb, storageProvider });
 
-      return sendJson(res, 201, { success: true, asset });
+      return sendJson(res, 201, { success: true, asset: publicAsset });
     }
 
     // Delete Media Asset
