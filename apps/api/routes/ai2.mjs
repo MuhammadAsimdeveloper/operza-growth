@@ -10,6 +10,7 @@ import { createModelRouterV2, MODEL_READINESS } from '../../../packages/platform
 import { SPECIALIZED_AGENTS, validateAgentPlan } from '../../../packages/platform-core/src/ai/agent-orchestrator-v2.mjs';
 import { runAiEvaluationSuiteV2 } from '../../../packages/platform-core/src/ai/eval-suite-v2.mjs';
 import { checkActorPermission } from '../../../packages/platform-core/src/security/route-authz.mjs';
+import { exportAgentBundle, validateAgentImport } from '../../../packages/platform-core/src/ai/agent-transfer.mjs';
 
 const ai2Repo = createAi2Repository();
 const modelRouter = createModelRouterV2({
@@ -250,6 +251,158 @@ export async function handleAi2Routes(req, res, ctx) {
     }
   }
 
+  if (method === 'POST' && subPath === '/agents/import') {
+    if (!checkActorPermission(actor, 'ai:agents:manage')) {
+      sendJson(res, 403, { error: 'AI agent management permission required', code: 'FORBIDDEN' });
+      return true;
+    }
+    if (!pgPool) {
+      sendJson(res, 503, { error: 'AI agent import requires durable PostgreSQL storage.', code: 'AI_STUDIO_STORAGE_UNAVAILABLE' });
+      return true;
+    }
+    const body = await readBody(req);
+    const modelRegistry = (ctx.modelRouter || modelRouter).listModels();
+    const toolIds = (ctx.toolRegistry?.listTools?.() || []).map((tool) => tool.id);
+    const validation = validateAgentImport(body?.bundle || body, {
+      models: modelRegistry,
+      toolIds
+    });
+    if (!validation.valid) {
+      sendJson(res, 400, {
+        error: 'Agent bundle validation failed.',
+        code: 'INVALID_AGENT_IMPORT',
+        details: validation.errors
+      });
+      return true;
+    }
+    try {
+      const agent = await runInTenantTx(pgPool, tenantCtx, tx =>
+        ai2Repo.createAgent(tx, {
+          ...validation.value,
+          createdBy: tenantCtx.actorId
+        })
+      );
+      auditLog?.('ai.v2.agent_imported', actor, { id: agent.id, version: agent.version || 1 });
+      sendJson(res, 201, {
+        agent,
+        importedAs: 'draft',
+        persistence: { mode: 'postgres', available: true }
+      });
+      return true;
+    } catch (error) {
+      sendJson(res, 500, {
+        error: 'Agent bundle could not be imported.',
+        code: error.code || 'AI_AGENT_IMPORT_FAILED'
+      });
+      return true;
+    }
+  }
+
+  const agentResourceMatch = subPath.match(/^\\/agents\\/([a-zA-Z0-9_-]{1,120})(?:\\/(export|versions))?$/);
+  if (agentResourceMatch && method === 'GET' && ['export', 'versions'].includes(agentResourceMatch[2])) {
+    if (!checkActorPermission(actor, 'ai:read', ['ai:agents:manage'])) {
+      sendJson(res, 403, { error: 'AI agent inspection permission required', code: 'FORBIDDEN' });
+      return true;
+    }
+    if (!pgPool) {
+      sendJson(res, 503, { error: 'Agent inspection requires durable PostgreSQL storage.', code: 'AI_STUDIO_STORAGE_UNAVAILABLE' });
+      return true;
+    }
+    try {
+      const agentId = agentResourceMatch[1];
+      if (agentResourceMatch[2] === 'export') {
+        const agent = await runInTenantTx(pgPool, tenantCtx, tx => ai2Repo.getAgent(tx, { id: agentId }));
+        if (!agent) {
+          sendJson(res, 404, { error: 'Agent not found in the active workspace.', code: 'AGENT_NOT_FOUND' });
+          return true;
+        }
+        sendJson(res, 200, { bundle: exportAgentBundle(agent) });
+        return true;
+      }
+      const versions = await runInTenantTx(pgPool, tenantCtx, tx =>
+        ai2Repo.listAgentVersions(tx, { agentId })
+      );
+      sendJson(res, 200, { versions });
+      return true;
+    } catch (error) {
+      sendJson(res, 500, { error: 'Agent configuration history could not be loaded.', code: error.code || 'AI_AGENT_HISTORY_ERROR' });
+      return true;
+    }
+  }
+
+  const updateAgentMatch = subPath.match(/^\\/agents\\/([a-zA-Z0-9_-]{1,120})$/);
+  if (method === 'PATCH' && updateAgentMatch) {
+    if (!checkActorPermission(actor, 'ai:agents:manage')) {
+      sendJson(res, 403, { error: 'AI agent management permission required', code: 'FORBIDDEN' });
+      return true;
+    }
+    if (!pgPool) {
+      sendJson(res, 503, { error: 'Agent updates require durable PostgreSQL storage.', code: 'AI_STUDIO_STORAGE_UNAVAILABLE' });
+      return true;
+    }
+    const body = await readBody(req);
+    try {
+      const agent = await runInTenantTx(pgPool, tenantCtx, tx =>
+        ai2Repo.getAgent(tx, { id: updateAgentMatch[1] })
+      );
+      if (!agent) {
+        sendJson(res, 404, { error: 'Agent not found in the active workspace.', code: 'AGENT_NOT_FOUND' });
+        return true;
+      }
+      const modelRegistry = (ctx.modelRouter || modelRouter).listModels();
+      const selectedModel = modelRegistry.find(item => item.modelId === (body?.model || agent.model));
+      if (!selectedModel || selectedModel.readiness === MODEL_READINESS.UNAVAILABLE) {
+        sendJson(res, 400, { error: 'The selected AI model is unavailable or not configured for execution.', code: 'AI_MODEL_UNAVAILABLE' });
+        return true;
+      }
+      if ((body?.provider || agent.provider) !== selectedModel.provider) {
+        sendJson(res, 400, { error: 'The selected provider does not match the model registry.', code: 'AI_MODEL_PROVIDER_MISMATCH' });
+        return true;
+      }
+      const parseJson = (value, fallback) => {
+        if (Array.isArray(value) || (value && typeof value === 'object')) return value;
+        if (typeof value === 'string') {
+          try { return JSON.parse(value); } catch { return fallback; }
+        }
+        return fallback;
+      };
+      const requestedTools = body?.allowedTools ?? parseJson(agent.allowed_tools, []);
+      const knownTools = new Set((ctx.toolRegistry?.listTools?.() || []).map(tool => tool.id));
+      if (!Array.isArray(requestedTools) || requestedTools.some(toolId => !knownTools.has(toolId))) {
+        sendJson(res, 400, { error: 'Agent includes a tool that is not registered on this server.', code: 'AI_AGENT_TOOL_UNAVAILABLE' });
+        return true;
+      }
+      const updated = await runInTenantTx(pgPool, tenantCtx, tx =>
+        ai2Repo.updateAgent(tx, {
+          id: agent.id,
+          expectedVersion: Number(body?.expectedVersion),
+          name: body?.name ?? agent.name,
+          persona: body?.persona ?? agent.persona,
+          systemPrompt: body?.systemPrompt ?? agent.system_prompt,
+          provider: selectedModel.provider,
+          model: selectedModel.modelId,
+          maxSteps: body?.maxSteps ?? agent.max_steps,
+          maxTokensPerRun: body?.maxTokensPerRun ?? agent.max_tokens_per_run,
+          allowedTools: requestedTools,
+          knowledgeBaseIds: body?.knowledgeBaseIds ?? parseJson(agent.knowledge_base_ids, []),
+          guardrails: body?.guardrails ?? parseJson(agent.guardrails, {}),
+          status: body?.status ?? agent.status,
+          updatedBy: tenantCtx.actorId
+        })
+      );
+      if (!updated) {
+        sendJson(res, 409, { error: 'Agent version changed. Refresh before saving this configuration.', code: 'AGENT_VERSION_CONFLICT' });
+        return true;
+      }
+      auditLog?.('ai.v2.agent_version_created', actor, { id: agent.id, version: updated.version });
+      sendJson(res, 200, { agent: updated });
+      return true;
+    } catch (error) {
+      sendJson(res, 400, { error: error.message || 'Agent update failed.', code: error.code || 'AI_AGENT_UPDATE_ERROR' });
+      return true;
+    }
+  }
+
   if (subPath === '/agents') {
     if (method === 'POST' && !checkActorPermission(actor, 'ai:agents:manage')) {
       sendJson(res, 403, { error: 'AI agent management permission required', code: 'FORBIDDEN' });
@@ -295,7 +448,8 @@ export async function handleAi2Routes(req, res, ctx) {
       const agent = await runInTenantTx(pgPool, tenantCtx, tx => ai2Repo.createAgent(tx, {
         ...(body || {}),
         provider: selectedModel.provider,
-        model: selectedModel.modelId
+        model: selectedModel.modelId,
+        createdBy: tenantCtx.actorId
       }));
       auditLog?.('ai.v2.agent_created', actor, { id: agent.id });
       sendJson(res, 201, { agent, persistence: { mode: 'postgres', available: true } });
