@@ -137,3 +137,29 @@ test('AI v2 agent execution blocks requests without a user message', async () =>
   assert.equal(result.body.code, 'INVALID_AGENT_INPUT');
   ctx.actor.permissions = originalPermission;
 });
+
+test('AI v2 returns tenant-scoped run details with plan, tool trace, and usage records', async () => {
+  const run = { id: 'run-1', status: 'completed', agent_id: 'agent-1', provider: 'local_embedded', model: 'operza-deterministic-v1' };
+  const plan = { id: 'plan-1', run_id: 'run-1', objective: 'Find a contact', steps_json: [{ action: 'search' }] };
+  const toolCall = { id: 'tool-1', tool_name: 'crm.search_contacts', risk_level: 'read_only', status: 'executed', output_summary: { count: 1 } };
+  const usage = { id: 'usage-1', request_type: 'chat', input_tokens: 12, output_tokens: 6, estimated_cost_microcents: 0 };
+  const client = {
+    async query(sql) {
+      if (sql.includes('FROM ai_runs')) return { rows: [run] };
+      if (sql.includes('FROM ai_agent_plans')) return { rows: [plan] };
+      if (sql.includes('FROM ai_tool_calls')) return { rows: [toolCall] };
+      if (sql.includes('FROM ai_usage_events')) return { rows: [usage] };
+      return { rows: [] };
+    },
+    release() {}
+  };
+  const { ctx, result } = context('GET', '/api/ai/v2/runs/run-1');
+  ctx.pgPool = { connect: async () => client };
+
+  assert.equal(await handleAi2Routes({}, {}, ctx), true);
+  assert.equal(result.status, 200);
+  assert.equal(result.body.run.id, 'run-1');
+  assert.equal(result.body.plan.objective, 'Find a contact');
+  assert.equal(result.body.toolCalls[0].tool_name, 'crm.search_contacts');
+  assert.equal(result.body.usage[0].input_tokens, 12);
+});
