@@ -90,6 +90,7 @@ function Sidebar({
         { to: '/opportunities', label: 'Opportunities & Kanban', icon: 'kanban' },
         { to: '/phone', label: 'Phone System & Softphone', icon: 'phone' },
         { to: '/calendars', label: 'Calendars & Booking', icon: 'calendar' },
+        { to: '/events', label: 'Events & Tickets', icon: 'ticket' },
         { to: '/tasks', label: 'Tasks & Follow-ups', icon: 'task' },
         { to: '/reputation', label: 'Reputation & Reviews', icon: 'star' },
         { to: '/smart-lists', label: 'Smart Lists & Segments', icon: 'sliders' },
