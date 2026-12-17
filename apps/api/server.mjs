@@ -3806,9 +3806,62 @@ const server = createServer(async (req, res) => {
       if (!/^[a-zA-Z0-9_-]{3,80}$/.test(fileId)) {
         return sendJson(res, 400, { error: 'Invalid media file identifier', code: 'INVALID_MEDIA_ID' });
       }
-      const fileRecord = (state.records.media || []).find(m =>
-        m.id === fileId && m.publiclyAccessible !== false
-      );
+      let fileRecord = null;
+      if (pgPool) {
+        try {
+          // Public URLs resolve only a random UUID to tenant scope. Full metadata is
+          // fetched separately inside that tenant's RLS transaction.
+          const publicIndex = await pgPool.query(
+            'SELECT agency_id, location_id FROM media_public_index WHERE asset_id=$1 LIMIT 1',
+            [fileId]
+          );
+          const scope = publicIndex.rows[0];
+          if (scope) {
+            const metadata = await runInTenantTx(pgPool, {
+              agencyId: scope.agency_id,
+              locationId: scope.location_id,
+              actorId: 'public-media-read'
+            }, tx => tx.query(
+              `SELECT id, agency_id, location_id, name, kind, folder, mime_type,
+                      size_bytes, sha256, object_key, storage_provider, scan_status,
+                      publicly_accessible, created_at
+               FROM media_assets
+               WHERE agency_id=$1 AND location_id=$2 AND id=$3
+                 AND publicly_accessible=true
+               LIMIT 1`,
+              [tx.agencyId, tx.locationId, fileId]
+            ));
+            const row = metadata.rows[0];
+            if (row) {
+              fileRecord = {
+                id: row.id,
+                agencyId: row.agency_id,
+                locationId: row.location_id,
+                name: row.name,
+                kind: row.kind,
+                folder: row.folder,
+                mimeType: row.mime_type,
+                sizeKb: Math.max(1, Math.ceil(Number(row.size_bytes || 0) / 1024)),
+                sha256: row.sha256,
+                objectKey: row.object_key,
+                storageProvider: row.storage_provider,
+                scanStatus: row.scan_status,
+                publiclyAccessible: row.publicly_accessible,
+                uploadedAt: row.created_at
+              };
+            }
+          }
+        } catch (error) {
+          auditLog('media.metadata_read_failed', null, { assetId: fileId, code: error.code || 'MEDIA_METADATA_ERROR' });
+          return sendJson(res, 503, { error: 'Media metadata is temporarily unavailable.', code: 'MEDIA_METADATA_UNAVAILABLE' });
+        }
+      }
+      // Legacy state fallback is retained for pre-migration local assets only.
+      if (!fileRecord) {
+        fileRecord = (state.records.media || []).find(m =>
+          m.id === fileId && m.publiclyAccessible !== false
+        ) || null;
+      }
       if (fileRecord?.scanStatus && fileRecord.scanStatus !== 'clean') {
         return sendJson(res, 403, { error: 'Media asset is quarantined or failed malware scan', code: 'MEDIA_QUARANTINED' });
       }
