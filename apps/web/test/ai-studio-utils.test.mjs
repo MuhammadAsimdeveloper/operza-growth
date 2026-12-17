@@ -49,3 +49,14 @@ test('AI run cost displays microcents as precise USD', () => {
   assert.equal(formatMicrocentsUsd(100_000_000), '$1.00000000');
   assert.equal(formatMicrocentsUsd(null), '$0.00000000');
 });
+
+
+test('AI Studio is available as a dedicated protected workspace route and navigation item', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const app = await readFile(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  const shell = await readFile(new URL('../src/components/AppShell.tsx', import.meta.url), 'utf8');
+  const page = await readFile(new URL('../src/pages/AiStudio.tsx', import.meta.url), 'utf8');
+  assert.match(app, /path="ai-studio" element={<AiStudio \/>}/);
+  assert.match(shell, /to: '\/ai-studio', label: 'AI Agent Studio'/);
+  assert.match(page, /<AiStudio2Panel \/>/);
+});
