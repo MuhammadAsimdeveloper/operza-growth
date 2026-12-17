@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 const VALID_STATUSES = new Set(['draft', 'published', 'archived']);
+const VALID_KINDS = new Set(['form', 'survey', 'quiz']);
 
 function mapFormRow(row) {
   if (!row) return null;
@@ -9,6 +10,7 @@ function mapFormRow(row) {
     agencyId: row.agency_id,
     locationId: row.location_id,
     name: row.name,
+    kind: VALID_KINDS.has(row.kind) ? row.kind : 'form',
     description: row.description || '',
     publicSlug: row.public_slug || null,
     status: row.status,
@@ -79,19 +81,21 @@ export function createFormsRepository() {
       const scope = assertScope(tx, input.agencyId, input.locationId);
       const id = input.id || randomUUID();
       const name = String(input.name || 'Untitled Form').trim() || 'Untitled Form';
+      const kind = VALID_KINDS.has(input.kind) ? input.kind : 'form';
       const published = Boolean(input.published || input.status === 'published');
       const status = VALID_STATUSES.has(input.status) ? input.status : (published ? 'published' : 'draft');
       const res = await tx.query(
         `INSERT INTO forms (
-          id, agency_id, location_id, name, description, public_slug,
+          id, agency_id, location_id, name, kind, description, public_slug,
           status, published, fields, completion
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
         RETURNING *`,
         [
           id,
           scope.agencyId,
           scope.locationId,
           name,
+          kind,
           input.description || '',
           input.publicSlug || input.slug || null,
           status,
@@ -115,8 +119,8 @@ export function createFormsRepository() {
 
       const res = await tx.query(
         `UPDATE forms
-         SET name = $4, description = $5, public_slug = $6, status = $7, published = $8,
-             fields = $9, completion = $10, updated_at = now()
+         SET name = $4, kind = $5, description = $6, public_slug = $7, status = $8, published = $9,
+             fields = $10, completion = $11, updated_at = now()
          WHERE agency_id = $1 AND location_id = $2 AND id = $3
          RETURNING *`,
         [
@@ -124,6 +128,7 @@ export function createFormsRepository() {
           scope.locationId,
           id,
           patch.name ? String(patch.name).trim() : existing.name,
+          patch.kind !== undefined && VALID_KINDS.has(patch.kind) ? patch.kind : existing.kind,
           patch.description !== undefined ? patch.description : existing.description,
           patch.publicSlug !== undefined ? patch.publicSlug : existing.publicSlug,
           status,
