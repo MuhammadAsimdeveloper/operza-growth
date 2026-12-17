@@ -6,13 +6,17 @@
 
 import { runInTenantTx } from '../../../packages/db/lib/tenant-tx.mjs';
 import { createAi2Repository } from '../../../packages/db/lib/ai-2-repository.mjs';
-import { createModelRouterV2 } from '../../../packages/platform-core/src/ai/model-router-v2.mjs';
+import { createModelRouterV2, MODEL_READINESS } from '../../../packages/platform-core/src/ai/model-router-v2.mjs';
 import { SPECIALIZED_AGENTS, validateAgentPlan } from '../../../packages/platform-core/src/ai/agent-orchestrator-v2.mjs';
 import { runAiEvaluationSuiteV2 } from '../../../packages/platform-core/src/ai/eval-suite-v2.mjs';
 import { checkActorPermission } from '../../../packages/platform-core/src/security/route-authz.mjs';
 
 const ai2Repo = createAi2Repository();
-const modelRouter = createModelRouterV2();
+const modelRouter = createModelRouterV2({
+  initialReadiness: {
+    'gpt-4o-mini': process.env.OPENAI_API_KEY ? MODEL_READINESS.CONFIGURED : MODEL_READINESS.UNAVAILABLE
+  }
+});
 
 export async function handleAi2Routes(req, res, ctx) {
   const { method, pathname, actor, agency, activeLocation, pgPool, readBody, sendJson, auditLog } = ctx;
@@ -217,7 +221,26 @@ export async function handleAi2Routes(req, res, ctx) {
     }
     if (method === 'POST') {
       const body = await readBody(req);
-      const agent = await runInTenantTx(pgPool, tenantCtx, tx => ai2Repo.createAgent(tx, body || {}));
+      const selectedModel = (ctx.modelRouter || modelRouter).listModels().find(item => item.modelId === body?.model);
+      if (!selectedModel || selectedModel.readiness === MODEL_READINESS.UNAVAILABLE) {
+        sendJson(res, 400, { error: 'The selected AI model is unavailable or not configured for execution.', code: 'AI_MODEL_UNAVAILABLE' });
+        return true;
+      }
+      if (body?.provider && body.provider !== selectedModel.provider) {
+        sendJson(res, 400, { error: 'The selected provider does not match the model registry.', code: 'AI_MODEL_PROVIDER_MISMATCH' });
+        return true;
+      }
+      const requestedTools = Array.isArray(body?.allowedTools) ? body.allowedTools : [];
+      const knownTools = new Set((ctx.toolRegistry?.listTools?.() || []).map(tool => tool.id));
+      if (requestedTools.some(toolId => !knownTools.has(toolId))) {
+        sendJson(res, 400, { error: 'Agent includes a tool that is not registered on this server.', code: 'AI_AGENT_TOOL_UNAVAILABLE' });
+        return true;
+      }
+      const agent = await runInTenantTx(pgPool, tenantCtx, tx => ai2Repo.createAgent(tx, {
+        ...(body || {}),
+        provider: selectedModel.provider,
+        model: selectedModel.modelId
+      }));
       auditLog?.('ai.v2.agent_created', actor, { id: agent.id });
       sendJson(res, 201, { agent, persistence: { mode: 'postgres', available: true } });
       return true;
