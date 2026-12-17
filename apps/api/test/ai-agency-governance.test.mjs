@@ -114,3 +114,53 @@ test('AI budget mutation requires the explicit governance permission', async () 
   assert.equal(result.status, 403);
   assert.equal(result.body.code, 'FORBIDDEN');
 });
+
+
+test('saved-agent execution is blocked when a durable agency hard limit is reached', async () => {
+  const { ctx, result } = makeContext('POST', '/api/ai/v2/agents/agent-1/run', {
+    messages: [{ role: 'user', content: 'Summarise recent leads.' }]
+  });
+  let createdRun = false;
+  const client = {
+    async query(sql) {
+      if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK' || sql.includes('set_config')) return { rows: [] };
+      if (sql.includes('SELECT * FROM ai_agents')) {
+        return { rows: [{
+          id: 'agent-1',
+          name: 'Lead researcher',
+          provider: 'local_embedded',
+          model: 'operza-deterministic-v1',
+          status: 'active'
+        }] };
+      }
+      if (sql.includes('FROM ai_agency_ai_budgets')) {
+        return { rows: [{
+          monthly_budget_microcents: '50000000',
+          alert_threshold_percent: 80,
+          hard_limit: true
+        }] };
+      }
+      if (sql.includes('FROM ai_agency_usage_monthly')) {
+        return { rows: [{
+          month_start: '2026-12-01',
+          cost_microcents: '50000000',
+          input_tokens: '1000',
+          output_tokens: '500',
+          embedding_tokens: '0',
+          voice_seconds: '0',
+          events: '20'
+        }] };
+      }
+      if (sql.includes('INSERT INTO ai_runs')) createdRun = true;
+      return { rows: [] };
+    },
+    release() {}
+  };
+  ctx.pgPool = { connect: async () => client };
+  ctx.runtime = { runAgent: async () => { throw new Error('Runtime must not start'); } };
+
+  assert.equal(await handleAi2Routes({}, {}, ctx), true);
+  assert.equal(result.status, 402);
+  assert.equal(result.body.code, 'AI_BUDGET_EXCEEDED');
+  assert.equal(createdRun, false);
+});
