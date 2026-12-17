@@ -24,7 +24,8 @@ export function createAi2Repository() {
       allowedTools = [],
       knowledgeBaseIds = [],
       guardrails = {},
-      status = 'active'
+      status = 'active',
+      createdBy = null
     }) {
       const id = randomUUID();
       const res = await tx.query(
@@ -42,7 +43,35 @@ export function createAi2Repository() {
           JSON.stringify(guardrails), status
         ]
       );
-      return res.rows[0];
+      const agent = res.rows[0];
+      await tx.query(
+        `INSERT INTO ai_agent_versions (
+          agency_id, location_id, agent_id, version, configuration, created_by
+        ) VALUES ($1, $2, $3, $4, $5::jsonb, $6)`,
+        [
+          tx.agencyId,
+          tx.locationId,
+          agent.id,
+          Math.max(1, Number(agent.version) || 1),
+          JSON.stringify({
+            name: agent.name,
+            persona: agent.persona,
+            systemPrompt: agent.system_prompt,
+            provider: agent.provider,
+            model: agent.model,
+            maxSteps: agent.max_steps,
+            maxTokensPerRun: agent.max_tokens_per_run,
+            allowedTools: parseJson(agent.allowed_tools, []),
+            knowledgeBaseIds: [],
+            guardrails: {
+              requireApprovalForExternalActions: agent.guardrails?.requireApprovalForExternalActions !== false
+            },
+            status: agent.status
+          }),
+          createdBy
+        ]
+      );
+      return agent;
     },
 
     async getAgent(tx, { id } = {}) {
@@ -328,6 +357,94 @@ export function createAi2Repository() {
         `SELECT id, agent_id, user_id, provider, model, status, steps_count, input_tokens, output_tokens, estimated_cost_microcents, duration_ms, error_code, created_at, finished_at
          FROM ai_runs WHERE agency_id = $1 AND location_id = $2 ORDER BY created_at DESC LIMIT $3`,
         [tx.agencyId, tx.locationId, Math.min(200, Math.max(1, Number(limit) || 50))]
+      );
+      return res.rows;
+    },
+
+    async updateAgent(tx, {
+      id,
+      expectedVersion,
+      name,
+      persona = 'executive',
+      systemPrompt = '',
+      provider,
+      model,
+      maxSteps = 6,
+      maxTokensPerRun = 4096,
+      allowedTools = [],
+      knowledgeBaseIds = [],
+      guardrails = {},
+      status = 'active',
+      updatedBy = null
+    } = {}) {
+      if (!id || !Number.isInteger(Number(expectedVersion)) || Number(expectedVersion) < 1) {
+        throw Object.assign(new Error('Agent ID and expected version are required.'), { code: 'INVALID_AGENT_VERSION' });
+      }
+      if (!['draft', 'active', 'disabled'].includes(status)) {
+        throw Object.assign(new Error('Agent status is invalid.'), { code: 'INVALID_AGENT_STATUS' });
+      }
+      const result = await tx.query(
+        `UPDATE ai_agents
+         SET name = $4, persona = $5, system_prompt = $6, provider = $7, model = $8,
+             max_steps = $9, max_tokens_per_run = $10, allowed_tools = $11::jsonb,
+             knowledge_base_ids = $12::jsonb, guardrails = $13::jsonb,
+             status = $14, version = version + 1, updated_at = now()
+         WHERE agency_id = $1 AND location_id = $2 AND id = $3 AND version = $15
+         RETURNING *`,
+        [
+          tx.agencyId, tx.locationId, id,
+          String(name || '').trim().slice(0, 80),
+          String(persona || 'executive').trim().slice(0, 60),
+          String(systemPrompt || '').slice(0, 20_000),
+          String(provider || '').slice(0, 80),
+          String(model || '').slice(0, 180),
+          Math.min(25, Math.max(1, Number(maxSteps) || 6)),
+          Math.min(8192, Math.max(128, Number(maxTokensPerRun) || 4096)),
+          JSON.stringify(Array.isArray(allowedTools) ? allowedTools : []),
+          JSON.stringify(Array.isArray(knowledgeBaseIds) ? knowledgeBaseIds : []),
+          JSON.stringify(guardrails && typeof guardrails === 'object' ? guardrails : {}),
+          status,
+          Number(expectedVersion)
+        ]
+      );
+      const agent = result.rows[0] || null;
+      if (!agent) return null;
+
+      await tx.query(
+        `INSERT INTO ai_agent_versions (
+          agency_id, location_id, agent_id, version, configuration, created_by
+        ) VALUES ($1, $2, $3, $4, $5::jsonb, $6)`,
+        [
+          tx.agencyId, tx.locationId, agent.id, agent.version,
+          JSON.stringify({
+            name: agent.name,
+            persona: agent.persona,
+            systemPrompt: agent.system_prompt,
+            provider: agent.provider,
+            model: agent.model,
+            maxSteps: agent.max_steps,
+            maxTokensPerRun: agent.max_tokens_per_run,
+            allowedTools: parseJson(agent.allowed_tools, []),
+            knowledgeBaseIds: [],
+            guardrails: {
+              requireApprovalForExternalActions: agent.guardrails?.requireApprovalForExternalActions !== false
+            },
+            status: agent.status
+          }),
+          updatedBy
+        ]
+      );
+      return agent;
+    },
+
+    async listAgentVersions(tx, { agentId } = {}) {
+      if (!agentId) return [];
+      const res = await tx.query(
+        `SELECT id, version, configuration, created_by, created_at
+         FROM ai_agent_versions
+         WHERE agency_id = $1 AND location_id = $2 AND agent_id = $3
+         ORDER BY version DESC`,
+        [tx.agencyId, tx.locationId, agentId]
       );
       return res.rows;
     },
