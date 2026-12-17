@@ -96,6 +96,64 @@ export async function handleAi2Routes(req, res, ctx) {
     }
   }
 
+  const toolApprovalMatch = subPath.match(/^\/tool-calls\/([a-f0-9-]{36})\/(approve|reject)$/i);
+  if (method === 'POST' && toolApprovalMatch) {
+    if (!checkActorPermission(actor, 'ai:tools:approve', ['ai:agents:manage'])) {
+      sendJson(res, 403, { error: 'AI tool approval permission required.', code: 'FORBIDDEN' });
+      return true;
+    }
+    if (!pgPool) {
+      sendJson(res, 503, { error: 'AI tool approvals require durable PostgreSQL storage.', code: 'AI_STUDIO_STORAGE_UNAVAILABLE' });
+      return true;
+    }
+    const body = await readBody(req);
+    try {
+      const approved = await runInTenantTx(pgPool, tenantCtx, tx =>
+        toolApprovalMatch[2].toLowerCase() === 'approve'
+          ? ai2Repo.approveToolCall(tx, {
+              id: toolApprovalMatch[1],
+              approvedBy: tenantCtx.actorId,
+              note: body?.note
+            })
+          : ai2Repo.rejectToolCall(tx, {
+              id: toolApprovalMatch[1],
+              rejectedBy: tenantCtx.actorId,
+              note: body?.note
+            })
+      );
+      if (!approved) {
+        sendJson(res, 409, {
+          error: 'This approval is no longer pending, is expired, or does not belong to the active workspace.',
+          code: 'AI_TOOL_APPROVAL_UNAVAILABLE'
+        });
+        return true;
+      }
+      auditLog?.(
+        toolApprovalMatch[2].toLowerCase() === 'approve' ? 'ai.v2.tool_approved' : 'ai.v2.tool_rejected',
+        actor,
+        { toolCallId: approved.id, toolName: approved.tool_name }
+      );
+      sendJson(res, 200, {
+        approval: {
+          id: approved.id,
+          toolName: approved.tool_name,
+          riskLevel: approved.risk_level,
+          status: approved.approval_status,
+          expiresAt: approved.approval_expires_at,
+          note: String(body?.note || '').trim().slice(0, 500) || null
+        },
+        execution: 'not_started',
+        message: toolApprovalMatch[2].toLowerCase() === 'approve'
+          ? 'Approved for one execution only when the agent requests the exact same tool arguments. Run the agent again to use this approval.'
+          : 'The proposed action was rejected. No tool was executed.'
+      });
+      return true;
+    } catch (error) {
+      sendJson(res, 400, { error: error.message || 'AI tool approval failed.', code: error.code || 'AI_TOOL_APPROVAL_ERROR' });
+      return true;
+    }
+  }
+
   const executeAgentMatch = subPath.match(/^\/agents\/([a-zA-Z0-9_-]{1,120})\/run$/);
   if (method === 'POST' && executeAgentMatch) {
     if (!checkActorPermission(actor, 'ai:read', ['ai:agents:manage'])) {
@@ -177,6 +235,20 @@ export async function handleAi2Routes(req, res, ctx) {
         guardrails: agent.guardrails || {}
       };
 
+      const approvalIds = Array.isArray(body?.approvalIds)
+        ? body.approvalIds.filter((id) => typeof id === 'string').slice(0, 20)
+        : [];
+      const approvalEvidence = approvalIds.length
+        ? await runInTenantTx(pgPool, tenantCtx, tx =>
+            ai2Repo.consumeToolCallApprovals(tx, { ids: approvalIds, agentId: agent.id })
+          )
+        : [];
+      const approvalEvidenceByTool = {};
+      for (const evidence of approvalEvidence) {
+        if (!approvalEvidenceByTool[evidence.toolId]) approvalEvidenceByTool[evidence.toolId] = [];
+        approvalEvidenceByTool[evidence.toolId].push(evidence);
+      }
+
       let result;
       try {
         result = await ctx.runtime.runAgent({
@@ -184,7 +256,8 @@ export async function handleAi2Routes(req, res, ctx) {
           agentConfig,
           messages,
           actor,
-          tenantContext: { agencyId: agency.id, locationId: activeLocation.id }
+          tenantContext: { agencyId: agency.id, locationId: activeLocation.id },
+          approvalEvidenceByTool
         });
       } catch (error) {
         result = {
@@ -208,6 +281,7 @@ export async function handleAi2Routes(req, res, ctx) {
             idempotencyKey: call.idempotencyKey || (run.id + ':' + index + ':' + call.toolId),
             status: call.status,
             code: call.code,
+            inputDigest: call.inputDigest,
             durationMs: call.durationMs
           });
         }
