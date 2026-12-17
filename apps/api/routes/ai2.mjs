@@ -77,7 +77,7 @@ export async function handleAi2Routes(req, res, ctx) {
         costGovernance?.setTenantMonthlyBudget?.({
           agencyId: agency.id,
           locationId: activeLocation.id,
-          budgetMicrocents: governance.monthlyBudgetMicrocents
+          budgetMicrocents: governance.hardLimit ? governance.monthlyBudgetMicrocents : Number.MAX_SAFE_INTEGER
         });
         auditLog?.('ai.v2.agency_budget_updated', actor, {
           monthlyBudgetMicrocents: governance.monthlyBudgetMicrocents,
@@ -136,7 +136,7 @@ export async function handleAi2Routes(req, res, ctx) {
       costGovernance?.setTenantMonthlyBudget?.({
         agencyId: agency.id,
         locationId: activeLocation.id,
-        budgetMicrocents: governance.monthlyBudgetMicrocents
+        budgetMicrocents: governance.hardLimit ? governance.monthlyBudgetMicrocents : Number.MAX_SAFE_INTEGER
       });
       if (governance.hardLimit && governance.spentMicrocents >= governance.monthlyBudgetMicrocents) {
         sendJson(res, 402, {
