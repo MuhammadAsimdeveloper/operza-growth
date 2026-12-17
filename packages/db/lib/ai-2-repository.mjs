@@ -45,6 +45,15 @@ export function createAi2Repository() {
       return res.rows[0];
     },
 
+    async getAgent(tx, { id } = {}) {
+      if (!id) return null;
+      const res = await tx.query(
+        `SELECT * FROM ai_agents WHERE agency_id = $1 AND location_id = $2 AND id = $3 LIMIT 1`,
+        [tx.agencyId, tx.locationId, id]
+      );
+      return res.rows[0] || null;
+    },
+
     async listAgents(tx) {
       const res = await tx.query(
         `SELECT id, agency_id, location_id, name, persona, provider, model, max_steps, max_tokens_per_run, allowed_tools, status, version, created_at, updated_at
@@ -84,6 +93,131 @@ export function createAi2Repository() {
         [planId, tx.agencyId, tx.locationId, runId, objective, JSON.stringify(steps), riskClassification, Boolean(validated), validated ? 'validated' : 'draft']
       );
       return { run: runRes.rows[0], plan: planRes.rows[0] };
+    },
+
+    async createExecutionRun(tx, {
+      agentId,
+      userId,
+      provider,
+      model,
+      sessionId = randomUUID()
+    } = {}) {
+      const runId = randomUUID();
+      const res = await tx.query(
+        `INSERT INTO ai_runs (
+          id, agency_id, location_id, agent_id, user_id, session_id,
+          provider, model, status, steps_count
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'running', 0)
+        RETURNING *`,
+        [runId, tx.agencyId, tx.locationId, agentId, userId, sessionId, provider, model]
+      );
+      return res.rows[0];
+    },
+
+    async finishExecutionRun(tx, {
+      runId,
+      status,
+      stepsCount = 0,
+      inputTokens = 0,
+      outputTokens = 0,
+      estimatedCostMicrocents = 0,
+      durationMs = 0,
+      errorCode = null,
+      citations = []
+    } = {}) {
+      const allowedStatuses = new Set(['completed', 'failed', 'budget_exceeded', 'cancelled', 'awaiting_approval']);
+      const safeStatus = allowedStatuses.has(status) ? status : 'failed';
+      const res = await tx.query(
+        `UPDATE ai_runs
+         SET status = $4, steps_count = $5, input_tokens = $6, output_tokens = $7,
+             estimated_cost_microcents = $8, duration_ms = $9, error_code = $10,
+             citations = $11::jsonb, finished_at = now()
+         WHERE agency_id = $1 AND location_id = $2 AND id = $3
+         RETURNING *`,
+        [
+          tx.agencyId, tx.locationId, runId, safeStatus,
+          Math.max(0, Number(stepsCount) || 0),
+          Math.max(0, Number(inputTokens) || 0),
+          Math.max(0, Number(outputTokens) || 0),
+          Math.max(0, Number(estimatedCostMicrocents) || 0),
+          Math.max(0, Math.floor(Number(durationMs) || 0)),
+          errorCode ? String(errorCode).slice(0, 120) : null,
+          JSON.stringify(Array.isArray(citations) ? citations : [])
+        ]
+      );
+      return res.rows[0] || null;
+    },
+
+    async recordToolCall(tx, {
+      runId,
+      toolName,
+      riskLevel = 'read_only',
+      idempotencyKey,
+      status,
+      code = null,
+      durationMs = 0
+    } = {}) {
+      const allowedStatuses = new Set(['allowed', 'proposal_required', 'denied', 'executed', 'failed']);
+      const safeStatus = allowedStatuses.has(status) ? status : 'failed';
+      const res = await tx.query(
+        `INSERT INTO ai_tool_calls (
+          id, agency_id, location_id, run_id, tool_name, risk_level,
+          idempotency_key, status, input_summary, output_summary, duration_ms
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11)
+        RETURNING id, tool_name, risk_level, status, duration_ms, created_at`,
+        [
+          randomUUID(), tx.agencyId, tx.locationId, runId,
+          String(toolName || 'unknown').slice(0, 180),
+          String(riskLevel || 'read_only').slice(0, 80),
+          String(idempotencyKey || randomUUID()).slice(0, 200),
+          safeStatus,
+          JSON.stringify({ toolName: String(toolName || 'unknown').slice(0, 180) }),
+          JSON.stringify({ code: code ? String(code).slice(0, 120) : null }),
+          Math.max(0, Math.floor(Number(durationMs) || 0))
+        ]
+      );
+      return res.rows[0];
+    },
+
+    async recordUsageEvent(tx, {
+      userId = null,
+      agentId = null,
+      runId = null,
+      provider,
+      model,
+      requestType = 'chat',
+      inputTokens = 0,
+      outputTokens = 0,
+      embeddingTokens = 0,
+      voiceSeconds = 0,
+      estimatedCostMicrocents = 0,
+      actualProviderCostMicrocents = null,
+      status = 'recorded'
+    } = {}) {
+      const safeType = ['chat', 'embedding', 'tool', 'voice'].includes(requestType) ? requestType : 'chat';
+      const safeStatus = ['recorded', 'blocked_budget', 'failed'].includes(status) ? status : 'recorded';
+      const res = await tx.query(
+        `INSERT INTO ai_usage_events (
+          id, agency_id, location_id, user_id, agent_id, run_id, provider, model,
+          request_type, input_tokens, output_tokens, embedding_tokens, voice_seconds,
+          estimated_cost_microcents, actual_provider_cost_microcents, status
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+        RETURNING id, request_type, input_tokens, output_tokens, estimated_cost_microcents, status, created_at`,
+        [
+          randomUUID(), tx.agencyId, tx.locationId, userId, agentId, runId,
+          String(provider || 'unknown').slice(0, 80),
+          String(model || 'unknown').slice(0, 180),
+          safeType,
+          Math.max(0, Math.floor(Number(inputTokens) || 0)),
+          Math.max(0, Math.floor(Number(outputTokens) || 0)),
+          Math.max(0, Math.floor(Number(embeddingTokens) || 0)),
+          Math.max(0, Math.floor(Number(voiceSeconds) || 0)),
+          Math.max(0, Math.floor(Number(estimatedCostMicrocents) || 0)),
+          actualProviderCostMicrocents == null ? null : Math.max(0, Math.floor(Number(actualProviderCostMicrocents) || 0)),
+          safeStatus
+        ]
+      );
+      return res.rows[0];
     },
 
     async listRuns(tx, { limit = 50 } = {}) {
