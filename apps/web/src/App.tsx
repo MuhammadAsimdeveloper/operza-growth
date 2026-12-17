@@ -76,6 +76,7 @@ const Reporting = lazy(() => import('./pages/Reporting'));
 const Settings = lazy(() => import('./pages/Settings'));
 const Integrations = lazy(() => import('./pages/Integrations'));
 const AiTrainer = lazy(() => import('./pages/AiTrainer'));
+const AiStudio = lazy(() => import('./pages/AiStudio'));
 const Developers = lazy(() => import('./pages/Developers'));
 const Branding = lazy(() => import('./pages/Branding'));
 const ConsentLedger = lazy(() => import('./pages/ConsentLedger'));
@@ -214,6 +215,7 @@ export default function App() {
           <Route path="snapshots" element={<Snapshots />} />
           <Route path="integrations" element={<Integrations />} />
           <Route path="ai-trainer" element={<AiTrainer />} />
+          <Route path="ai-studio" element={<AiStudio />} />
           <Route path="developers" element={<Developers />} />
           <Route path="branding" element={<Branding />} />
           <Route path="consent-ledger" element={<ConsentLedger />} />
