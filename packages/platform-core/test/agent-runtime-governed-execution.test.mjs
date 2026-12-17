@@ -1,0 +1,130 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createBoundedAgentRuntime } from '../src/ai/agent-runtime.mjs';
+
+function createCostGovernance() {
+  const recorded = [];
+  return {
+    recorded,
+    checkPreflight: () => ({ allowed: true }),
+    recordUsage: (event) => { recorded.push(event); return event; }
+  };
+}
+
+test('bounded agent runtime exposes only allowlisted tool schemas to the model and records the actual tool result', async () => {
+  const prompts = [];
+  const executed = [];
+  const providerGateway = {
+    async complete(request) {
+      prompts.push(request);
+      if (prompts.length === 1) {
+        return {
+          content: '',
+          toolCalls: [{ name: 'crm.search_contacts', arguments: { query: 'Jane' }, idempotencyKey: 'run-1:1:crm.search_contacts' }],
+          usage: { inputTokens: 10, outputTokens: 3, estimatedCostMicrocents: 7 }
+        };
+      }
+      return {
+        content: 'I found one matching contact.',
+        toolCalls: [],
+        usage: { inputTokens: 15, outputTokens: 8, estimatedCostMicrocents: 9 }
+      };
+    }
+  };
+  const toolRegistry = {
+    listTools: () => [
+      { id: 'crm.search_contacts', name: 'Search contacts', description: 'Search tenant contacts', inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } },
+      { id: 'finance.issue_refund', name: 'Issue refund', description: 'Financial action', inputSchema: { type: 'object', properties: {} } }
+    ],
+    async authorizeAndExecute(args) {
+      executed.push(args);
+      return { ok: true, status: 'executed', toolId: args.toolId, result: { results: [{ id: 'contact-1' }] } };
+    }
+  };
+  const costGovernance = createCostGovernance();
+  const runtime = createBoundedAgentRuntime({ providerGateway, toolRegistry, costGovernance });
+
+  const result = await runtime.runAgent({
+    runId: 'run-1',
+    agentConfig: {
+      id: 'agent-1',
+      providerId: 'test-provider',
+      model: 'test-model',
+      allowedTools: ['crm.search_contacts'],
+      maxSteps: 4,
+      maxToolCalls: 2,
+      maxTokensPerRun: 512
+    },
+    messages: [{ role: 'user', content: 'Find Jane in my workspace.' }],
+    actor: { user: { id: 'user-1' }, membership: { role: 'member' } },
+    tenantContext: { agencyId: 'agency-1', locationId: 'location-1' }
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.status, 'completed');
+  assert.equal(result.content, 'I found one matching contact.');
+  assert.equal(prompts.length, 2);
+  assert.deepEqual(prompts[0].tools.map(tool => tool.function.name), ['crm.search_contacts']);
+  assert.deepEqual(executed[0].tenantContext, { agencyId: 'agency-1', locationId: 'location-1' });
+  assert.equal(result.toolCalls[0].status, 'executed');
+  assert.equal(costGovernance.recorded.length, 1);
+});
+
+test('bounded agent runtime never exposes tools when the agent has no explicit allowlist', async () => {
+  let observedTools = null;
+  const runtime = createBoundedAgentRuntime({
+    providerGateway: {
+      async complete(request) {
+        observedTools = request.tools;
+        return { content: 'No tools are available.', toolCalls: [], usage: {} };
+      }
+    },
+    toolRegistry: {
+      listTools: () => [{ id: 'crm.search_contacts', name: 'Search contacts', inputSchema: { type: 'object', properties: {} } }],
+      authorizeAndExecute: async () => ({ status: 'executed' })
+    },
+    costGovernance: createCostGovernance()
+  });
+
+  const result = await runtime.runAgent({
+    agentConfig: { providerId: 'test-provider', model: 'test-model' },
+    messages: [{ role: 'user', content: 'Find a contact.' }],
+    actor: { user: { id: 'user-1' }, membership: { role: 'viewer' } },
+    tenantContext: { agencyId: 'agency-1', locationId: 'location-1' }
+  });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(observedTools, []);
+});
+
+test('bounded agent runtime accepts persisted provider fields and parses JSON-encoded tool arguments', async () => {
+  const executions = [];
+  let call = 0;
+  const runtime = createBoundedAgentRuntime({
+    providerGateway: {
+      async complete(request) {
+        call += 1;
+        if (call === 1) {
+          assert.equal(request.providerId, 'test-provider');
+          return { toolCalls: [{ name: 'crm.search_contacts', arguments: '{"query":"Alice"}' }], usage: {} };
+        }
+        return { content: 'Done.', toolCalls: [], usage: {} };
+      }
+    },
+    toolRegistry: {
+      listTools: () => [{ id: 'crm.search_contacts', description: 'Search', inputSchema: { type: 'object', properties: { query: { type: 'string' } } } }],
+      authorizeAndExecute: async (input) => { executions.push(input); return { status: 'executed' }; }
+    },
+    costGovernance: createCostGovernance()
+  });
+
+  const result = await runtime.runAgent({
+    agentConfig: { provider: 'test-provider', model: 'model-1', allowedTools: ['crm.search_contacts'] },
+    messages: [{ role: 'user', content: 'Search Alice.' }],
+    actor: { id: 'user-1', role: 'viewer' },
+    tenantContext: { agencyId: 'agency-1', locationId: 'location-1' }
+  });
+
+  assert.equal(result.content, 'Done.');
+  assert.deepEqual(executions[0].args, { query: 'Alice' });
+});
