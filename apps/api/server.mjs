@@ -7322,27 +7322,34 @@ const server = createServer(async (req, res) => {
             agencyId: agency.id,
             locationId: activeLocation.id,
             actorId: actor?.user?.id || actor?.id || 'system'
-          }, tx => tx.query(
-            `INSERT INTO media_assets (
-              agency_id, location_id, id, name, kind, folder, mime_type,
-              size_bytes, sha256, object_key, storage_provider, scan_status,
-              publicly_accessible, created_by
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'clean',true,$12)`,
-            [
-              tx.agencyId,
-              tx.locationId,
-              assetId,
-              name.slice(0, 255),
-              ['image', 'video', 'document'].includes(kind) ? kind : 'document',
-              folder.slice(0, 120),
-              mimeType,
-              buffer.length,
-              sha256,
-              objectKey || `agencies/${agency.id}/locations/${activeLocation.id}/media/${assetId}.bin`,
-              storageProvider,
-              tx.actorId
-            ]
-          ));
+          }, async tx => {
+            await tx.query(
+              `INSERT INTO media_assets (
+                agency_id, location_id, id, name, kind, folder, mime_type,
+                size_bytes, sha256, object_key, storage_provider, scan_status,
+                publicly_accessible, created_by
+              ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'clean',true,$12)`,
+              [
+                tx.agencyId,
+                tx.locationId,
+                assetId,
+                name.slice(0, 255),
+                ['image', 'video', 'document'].includes(kind) ? kind : 'document',
+                folder.slice(0, 120),
+                mimeType,
+                buffer.length,
+                sha256,
+                objectKey || `agencies/${agency.id}/locations/${activeLocation.id}/media/${assetId}.bin`,
+                storageProvider,
+                tx.actorId
+              ]
+            );
+            await tx.query(
+              `INSERT INTO media_public_index (asset_id, agency_id, location_id)
+               VALUES ($1,$2,$3) ON CONFLICT (asset_id) DO NOTHING`,
+              [assetId, tx.agencyId, tx.locationId]
+            );
+          });
         }
       } catch (error) {
         if (mediaObjectStorage && objectKey) {
@@ -7393,11 +7400,50 @@ const server = createServer(async (req, res) => {
       const idx = state.records.media.findIndex(m =>
         m.id === assetId && m.agencyId === agency.id && m.locationId === activeLocation.id
       );
-      if (idx === -1) {
+      let removed = null;
+      let metadataPersisted = false;
+      if (pgPool) {
+        const metadata = await runInTenantTx(pgPool, {
+          agencyId: agency.id,
+          locationId: activeLocation.id,
+          actorId: actor?.user?.id || actor?.id || 'system'
+        }, tx => tx.query(
+          `SELECT id, agency_id, location_id, name, kind, folder, mime_type,
+                  size_bytes, sha256, object_key, storage_provider, scan_status,
+                  publicly_accessible, created_at
+           FROM media_assets
+           WHERE agency_id=$1 AND location_id=$2 AND id=$3
+           LIMIT 1`,
+          [tx.agencyId, tx.locationId, assetId]
+        ));
+        const row = metadata.rows[0];
+        if (row) {
+          metadataPersisted = true;
+          removed = {
+            id: row.id,
+            agencyId: row.agency_id,
+            locationId: row.location_id,
+            name: row.name,
+            kind: row.kind,
+            folder: row.folder,
+            mimeType: row.mime_type,
+            sizeKb: Math.max(1, Math.ceil(Number(row.size_bytes || 0) / 1024)),
+            sha256: row.sha256,
+            objectKey: row.object_key,
+            storageProvider: row.storage_provider,
+            scanStatus: row.scan_status,
+            publiclyAccessible: row.publicly_accessible,
+            uploadedAt: row.created_at
+          };
+        }
+      }
+      if (!removed && idx !== -1) {
+        const legacy = state.records.media[idx];
+        if (!pgPool || legacy.storageProvider !== 's3-compatible') removed = legacy;
+      }
+      if (!removed) {
         return sendJson(res, 404, { error: 'Media asset not found in the active workspace' });
       }
-
-      const removed = state.records.media[idx];
       if (removed.storageProvider === 's3-compatible') {
         const expectedPrefix = `agencies/${agency.id}/locations/${activeLocation.id}/media/${assetId}.`;
         if (!mediaObjectStorage || typeof removed.objectKey !== 'string' || !removed.objectKey.startsWith(expectedPrefix)) {
@@ -7410,7 +7456,7 @@ const server = createServer(async (req, res) => {
         }
       }
 
-      if (pgPool) {
+      if (pgPool && metadataPersisted) {
         await runInTenantTx(pgPool, {
           agencyId: agency.id,
           locationId: activeLocation.id,
@@ -7421,7 +7467,10 @@ const server = createServer(async (req, res) => {
         ));
       }
 
-      state.records.media.splice(idx, 1);
+      const currentIndex = state.records.media.findIndex(m =>
+        m.id === assetId && m.agencyId === agency.id && m.locationId === activeLocation.id
+      );
+      if (currentIndex !== -1) state.records.media.splice(currentIndex, 1);
       if (state.mediaFiles) delete state.mediaFiles[assetId];
       if (removed.storageProvider !== 's3-compatible') {
         const MEDIA_STORAGE_DIR = path.join(dataDir, 'media');
