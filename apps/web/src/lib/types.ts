@@ -333,7 +333,7 @@ export interface Site {
   };
 }
 
-export type FormKind = 'form' | 'survey';
+export type FormKind = 'form' | 'survey' | 'quiz';
 
 export type FormFieldType = 'text' | 'email' | 'phone' | 'textarea' | 'select' | 'consent';
 
