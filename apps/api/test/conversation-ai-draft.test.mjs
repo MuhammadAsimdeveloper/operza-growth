@@ -47,7 +47,13 @@ function makeContext({ consent = false, providerConfigured = true } = {}) {
 
 test('Conversation AI suggestion requires explicit processing consent before model completion', async () => {
   const testContext = makeContext({ consent: false });
-  assert.equal(await handleSupport2Routes({ url: testContext.ctx.pathname }, {}, testContext.ctx), true);
+  assert.equal(await handleSupport2Routes({
+    req: { url: testContext.ctx.pathname, headers: { host: 'localhost' } },
+    res: {},
+    pathname: testContext.ctx.pathname,
+    method: 'POST',
+    ctx: testContext.ctx
+  }), true);
   assert.equal(testContext.result.status, 200);
   assert.equal(testContext.result.body.code, 'AI_PROCESSING_CONSENT_REQUIRED');
   assert.equal(testContext.completionCalls(), 0);
