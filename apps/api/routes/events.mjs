@@ -137,6 +137,35 @@ export async function handleEventsRoutes(req, res, ctx) {
     }
   }
 
+  const attendeeCancelMatch = pathname.match(/^\/api\/events\/([a-f0-9-]{36})\/attendees\/([a-f0-9-]{36})\/cancel$/i);
+  if (method === 'POST' && attendeeCancelMatch) {
+    if (!canWriteEvents(actor)) {
+      sendJson(res, 403, { error: 'Events management permission required.', code: 'FORBIDDEN' });
+      return true;
+    }
+    const eventId = attendeeCancelMatch[1];
+    const registrationId = attendeeCancelMatch[2];
+    try {
+      const attendee = await runInTenantTx(pgPool, tenantCtx, tx =>
+        eventsRepo.cancelAttendee(tx, eventId, registrationId)
+      );
+      if (!attendee) {
+        sendJson(res, 404, { error: 'Registration not found in the active workspace.', code: 'REGISTRATION_NOT_FOUND' });
+        return true;
+      }
+      const { ticketCode: _revokedTicketCode, ...safeAttendee } = attendee;
+      auditLog?.('events.attendee_cancelled', actor, { eventId, registrationId });
+      broadcast?.('events.registration.cancelled', { eventId, registrationId });
+      sendJson(res, 200, { success: true, attendee: safeAttendee });
+      return true;
+    } catch (error) {
+      const code = error?.code || 'EVENT_REGISTRATION_CANCEL_FAILED';
+      const status = code === 'EVENT_REGISTRATION_NOT_CANCELLABLE' ? 409 : code === 'FORBIDDEN' ? 403 : 500;
+      sendJson(res, status, { error: error.message || 'Registration could not be cancelled.', code });
+      return true;
+    }
+  }
+
   const eventMatch = pathname.match(/^\/api\/events\/([a-f0-9-]{36})(?:\/(publish|cancel|attendees|check-in))?$/i);
   if (!eventMatch) {
     sendJson(res, 404, { error: 'Event endpoint not found.', code: 'EVENT_ROUTE_NOT_FOUND' });
