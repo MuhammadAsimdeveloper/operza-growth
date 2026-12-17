@@ -17,6 +17,8 @@ const COLUMNS: Array<{ status: SocialPost['status']; title: string }> = [
 export default function Social() {
   const { state, dispatch } = useStore();
   const [composing, setComposing] = useState(false);
+  const [publishingId, setPublishingId] = useState<string | null>(null);
+  const [publishFeedback, setPublishFeedback] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -45,11 +47,21 @@ export default function Social() {
   }, [state.posts, dispatch]);
 
   const handlePublish = async (postId: string) => {
-    dispatch({ type: 'post/status', id: postId, status: 'published' });
+    if (publishingId) return;
+    setPublishingId(postId);
+    setPublishFeedback('');
     try {
-      await api.social.publish(postId);
+      const result = await api.social.publish(postId);
+      if (result?.post?.status === 'published') {
+        dispatch({ type: 'post/status', id: postId, status: 'published' });
+        setPublishFeedback('Provider confirmed publication.');
+      } else {
+        setPublishFeedback('Provider did not confirm publication. The post remains in its current state.');
+      }
     } catch (err) {
-      console.error('Failed to publish social post:', err);
+      setPublishFeedback(err instanceof Error ? err.message : 'Publishing failed. The post remains unchanged.');
+    } finally {
+      setPublishingId(null);
     }
   };
 
@@ -70,6 +82,11 @@ export default function Social() {
         </div>
       </header>
 
+      {publishFeedback && (
+        <div className="callout callout--warning" role="status" style={{ marginBottom: 14 }}>
+          {publishFeedback}
+        </div>
+      )}
       <section className="atlas-hero">
         <div className="atlas-eyebrow">MULTI-NETWORK SOCIAL OS</div>
         <h2>Omnichannel Content Planner &amp; Scheduler</h2>
@@ -162,13 +179,14 @@ export default function Social() {
                         <button
                           className="btn btn--ghost btn--sm"
                           style={{ height: 22, padding: '0 6px' }}
+                          disabled={publishingId === p.id || publishingId !== null}
                           onClick={() => {
                             if (p.status === 'scheduled' || p.status === 'draft') {
-                              handlePublish(p.id);
+                              void handlePublish(p.id);
                             }
                           }}
                         >
-                          Publish Now
+                          {publishingId === p.id ? 'Submitting…' : 'Publish Now'}
                         </button>
                       ) : (
                         <StatusBadge status="published" />
