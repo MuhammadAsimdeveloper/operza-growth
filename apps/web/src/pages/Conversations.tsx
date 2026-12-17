@@ -27,6 +27,8 @@ export default function Conversations() {
   const [widgetModalOpen, setWidgetModalOpen] = useState(false);
   const [wsConnected, setWsConnected] = useState(false);
   const [aiDrafting, setAiDrafting] = useState(false);
+  const [aiProcessingConsent, setAiProcessingConsent] = useState(false);
+  const [aiDraftNotice, setAiDraftNotice] = useState('');
   const [workspaceMode, setWorkspaceMode] = useState<'support_2' | 'classic'>('support_2');
 
   useEffect(() => {
@@ -61,22 +63,32 @@ export default function Conversations() {
     return () => ws?.close();
   }, [state.conversations, dispatch]);
 
-  const askAiDraft = () => {
+  const askAiDraft = async () => {
     if (!selected) return;
+    if (!aiProcessingConsent) {
+      setAiDraftNotice('Confirm that this workspace is authorised to send redacted conversation content to the configured AI provider.');
+      return;
+    }
     setAiDrafting(true);
-    const lastMsg = selected.messages[selected.messages.length - 1]?.body || 'Inquiry';
-    const prompt = `Draft a concise, professional 1-2 sentence response to this customer: "${lastMsg}".`;
-    let responseText = '';
-    api.copilot.stream(
-      prompt,
-      (delta) => {
-        responseText += delta;
-        setDraft(responseText.trim());
-      },
-      () => {
-        setAiDrafting(false);
+    setAiDraftNotice('');
+    try {
+      const result = await api.support.aiSuggest(selected.id, {
+        messages: selected.messages,
+        contact: selectedContact || null,
+        aiProcessingConsent: true
+      });
+      if (!result.aiAvailable || !result.draftReply) {
+        setAiDraftNotice(result.message || 'AI drafting is unavailable: no executable provider is connected.');
+      } else {
+        setDraft(result.draftReply);
+        setAiDraftNotice('AI suggestion inserted as a draft. Review and edit it before manually sending.');
       }
-    );
+    } catch (error) {
+      setAiDraftNotice(error instanceof Error ? error.message : 'AI suggestion failed.');
+    } finally {
+      setAiDrafting(false);
+      setAiProcessingConsent(false);
+    }
   };
 
   const contactOf = (id: string) => state.contacts.find((c) => c.id === id);
@@ -425,8 +437,8 @@ export default function Conversations() {
                   <button
                     className="btn btn--sm btn--ghost"
                     title="Generate AI reply draft"
-                    disabled={aiDrafting}
-                    onClick={askAiDraft}
+                    disabled={aiDrafting || !aiProcessingConsent}
+                    onClick={() => void askAiDraft()}
                   >
                     <Icon name="sparkles" size={14} /> {aiDrafting ? 'Drafting...' : 'AI Draft'}
                   </button>
@@ -440,6 +452,11 @@ export default function Conversations() {
                 </div>
               </div>
 
+              <label className="support-ai-consent" style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 11, lineHeight: 1.5, color: 'var(--text-3)', marginTop: 8 }}>
+                <input type="checkbox" style={{ marginTop: 2 }} checked={aiProcessingConsent} onChange={(event) => setAiProcessingConsent(event.target.checked)} />
+                <span>I authorise this redacted conversation to be processed by the configured AI provider. AI output is a draft only and is never sent automatically.</span>
+              </label>
+              {aiDraftNotice && <div className="cell-sub" role="status">{aiDraftNotice}</div>}
               {selected.channel === 'sms' && (
                 <div className="composer__footer row row--between">
                   <span className="cell-sub">
