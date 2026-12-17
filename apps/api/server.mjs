@@ -427,7 +427,7 @@ const collections = Object.freeze({
   reviewRequests: { label: 'Review Requests', required: ['contactId'], fields: ['contactId','channel','message','scheduledAt','sentAt','status','createdAt'] },
   courses: { label: 'Memberships', required: ['name'], fields: ['name','title','status','members','lessons','description','price','published','curriculum','kind'] },
   notes: { label: 'Notes', required: ['text'], fields: ['text','contactId','createdBy'] },
-  socialPosts: { label: 'Social Posts', required: ['body'], fields: ['body','platforms','status','scheduledAt','likes','comments'] },
+  socialPosts: { label: 'Social Posts', required: ['body'], fields: ['body','platforms','status','scheduledAt','likes','comments','imageUrl','link','publishedAt'] },
   subscriptions: { label: 'Subscriptions', required: ['plan', 'amount'], fields: ['plan','amount','interval','status','renewsAt','contactId'] },
   documents: { label: 'Documents', required: ['name'], fields: ['name','title','kind','value','status','contactId','signedAt','signerName','pdfUrl','updatedAt'] },
   triggerLinks: { label: 'Trigger Links', required: ['name','targetUrl','slug'], fields: ['name','targetUrl','slug','workflowId','clicks','lastClickAt'] },
