@@ -51,7 +51,9 @@ export function validateEventInput(input = {}) {
   const slug = slugifyEventName(input.slug || name);
   if (!slug) errors.push({ field: 'slug', code: 'INVALID_EVENT_SLUG', message: 'Provide an event name that can form a public URL.' });
 
-  const ticketTypesInput = Array.isArray(input.ticketTypes) ? input.ticketTypes : [];
+  const ticketTypesInput = Array.isArray(input.ticketTypes) && input.ticketTypes.length
+    ? input.ticketTypes
+    : [{ name: 'General admission', priceMinor: 0, currency: input.currency || 'USD' }];
   if (ticketTypesInput.length > MAX_TICKETS_PER_EVENT) {
     errors.push({ field: 'ticketTypes', code: 'TOO_MANY_TICKET_TYPES', message: 'An event can have at most 12 ticket types.' });
   }
