@@ -59,6 +59,14 @@ import { handleSchedulingRoutes } from './routes/scheduling.mjs';
 import { handleWorkflowsRoutes } from './routes/workflows.mjs';
 import { handleIntegrations2Routes } from './routes/integrations2.mjs';
 import { handleAi2Routes } from './routes/ai2.mjs';
+import { handleWorkflows2Routes } from './routes/workflows2.mjs';
+import { handleAnalytics2Routes } from './routes/analytics2.mjs';
+import { handleEngagement2Routes } from './routes/engagement2.mjs';
+import { handleCommerce2Routes } from './routes/commerce2.mjs';
+import { handleSites2Routes } from './routes/sites2.mjs';
+import { handleMarketplace2Routes } from './routes/marketplace2.mjs';
+import { handlePortal2Routes } from './routes/portal2.mjs';
+import { handleSupport2Routes } from './routes/support2.mjs';
 import { handlePipelinesRoutes } from './routes/pipelines.mjs';
 import { createAiPlatformRoutes } from './routes/ai.mjs';
 import { createDomainsRoutes } from './routes/domains.mjs';
@@ -7913,13 +7921,23 @@ const server = createServer(async (req, res) => {
       ];
     };
 
-    if (await handleIntegrations2Routes(req, res, { method, pathname, url, actor, agency, activeLocation, pgPool, readBody, sendJson, auditLog })) {
-      return;
-    }
+    const v2RouteContext = {
+      method, pathname, url, req, res, actor, agency, activeLocation, pgPool,
+      readBody, readJson: readBody, sendJson, auditLog, state, saveState, broadcast,
+      runtime: aiBoundedRuntime
+    };
 
-    if (await handleAi2Routes(req, res, { method, pathname, actor, agency, activeLocation, pgPool, readBody, sendJson, auditLog, runtime: aiBoundedRuntime })) {
-      return;
-    }
+    if (await handleWorkflows2Routes(req, res, v2RouteContext)) return;
+    if (await handleAnalytics2Routes(req, res, v2RouteContext)) return;
+    if (await handleEngagement2Routes({ req, res, pathname, method, ctx: v2RouteContext })) return;
+    if (await handleCommerce2Routes({ req, res, pathname, method, ctx: v2RouteContext })) return;
+    if (await handleSites2Routes({ req, res, pathname, method, ctx: v2RouteContext })) return;
+    if (await handleMarketplace2Routes(req, res, v2RouteContext)) return;
+    if (await handlePortal2Routes({ req, res, pathname, method, ctx: v2RouteContext })) return;
+    if (await handleSupport2Routes({ req, res, pathname, method, ctx: v2RouteContext })) return;
+
+    if (await handleIntegrations2Routes(req, res, { ...v2RouteContext })) return;
+    if (await handleAi2Routes(req, res, { ...v2RouteContext })) return;
 
     if (method === 'GET' && pathname === '/api/integrations') {
       state.records.integrations = state.records.integrations || {};
