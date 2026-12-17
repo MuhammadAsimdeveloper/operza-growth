@@ -23,6 +23,7 @@ import { createPendingApproval, resolvePendingApproval } from '../../../packages
 import { produceWorkflowResumeEvent } from '../../../packages/platform-core/src/outbox-producer.mjs';
 import { handleWorkflows2Routes } from './workflows2.mjs';
 import { checkActorPermission } from '../../../packages/platform-core/src/security/route-authz.mjs';
+import { exportWorkflowPackage, importWorkflowPackage } from '../../../packages/workflow-engine/src/workflow-package.mjs';
 
 const workflowsRepo = createWorkflowsRepository();
 
@@ -1166,6 +1167,103 @@ export async function handleWorkflowsRoutes(req, res, ctx) {
 
   if (isDefinitionsPath) {
     if (!requireTenantContext()) return true;
+
+    // Portable Operza workflow packages: import always creates a new draft;
+    // export removes credential material and validates the supported package schema.
+    if (method === 'POST' && ['/api/workflows/import', '/api/crm/workflows/import'].includes(pathname)) {
+      if (!checkScope(actor, 'workflows:write')) {
+        sendJson(res, 403, { error: "Insufficient scope: workflows:write", code: 'INSUFFICIENT_SCOPES' });
+        return true;
+      }
+      try {
+        const body = await readBody(req);
+        const imported = importWorkflowPackage(body?.package || body, {
+          idFactory: (prefix) => prefix + '_' + randomUUID()
+        });
+        const workflowData = {
+          name: imported.name,
+          status: 'draft',
+          triggerType: imported.trigger.kind,
+          triggerConfig: imported.trigger,
+          nodes: imported.actions
+        };
+        if (pgPool) {
+          const created = await runInTenantTx(pgPool, tenantCtx, tx =>
+            workflowsRepo.createWorkflow(tx, workflowData)
+          );
+          auditLog?.('crm.workflows.imported', actor, { id: created.id });
+          broadcast?.('crm.workflows.created', created);
+          sendJson(res, 201, { workflow: created, importedAs: 'draft' });
+          return true;
+        }
+        const now = new Date().toISOString();
+        const newWorkflow = {
+          id: imported.id,
+          agencyId: agency.id,
+          locationId: activeLocation.id,
+          name: imported.name,
+          status: 'draft',
+          triggerType: imported.trigger.kind,
+          triggerConfig: imported.trigger,
+          trigger: imported.trigger,
+          actions: imported.actions,
+          nodes: imported.actions,
+          version: 1,
+          createdAt: now,
+          updatedAt: now
+        };
+        state.records.workflows = state.records.workflows || [];
+        state.records.workflows.push(newWorkflow);
+        await saveState();
+        auditLog?.('crm.workflows.imported', actor, { id: newWorkflow.id });
+        broadcast?.('crm.workflows.created', newWorkflow);
+        sendJson(res, 201, { workflow: newWorkflow, importedAs: 'draft' });
+      } catch (error) {
+        sendJson(res, 400, {
+          error: error.message || 'Workflow package could not be imported.',
+          code: error.code || 'WORKFLOW_PACKAGE_IMPORT_FAILED'
+        });
+      }
+      return true;
+    }
+
+    const workflowExportMatch = pathname.match(/^\\/api\\/(?:crm\\/)?workflows\\/([^/]+)\\/export$/);
+    if (method === 'GET' && workflowExportMatch) {
+      if (!checkScope(actor, 'workflows:read')) {
+        sendJson(res, 403, { error: "Insufficient scope: workflows:read", code: 'INSUFFICIENT_SCOPES' });
+        return true;
+      }
+      const workflowId = workflowExportMatch[1];
+      try {
+        const workflow = pgPool
+          ? await runInTenantTx(pgPool, tenantCtx, tx => workflowsRepo.getWorkflowById(tx, workflowId))
+          : (state?.records?.workflows || []).find(item =>
+              item.id === workflowId &&
+              item.agencyId === agency.id &&
+              (!item.locationId || item.locationId === activeLocation.id)
+            );
+        if (!workflow) {
+          sendJson(res, 404, { error: 'Workflow not found', code: 'WORKFLOW_NOT_FOUND' });
+          return true;
+        }
+        const packageData = exportWorkflowPackage({
+          ...workflow,
+          status: workflow.status === 'published' ? 'published' : 'draft',
+          trigger: workflow.trigger || {
+            kind: workflow.triggerType || 'manual',
+            ...(workflow.triggerConfig || {})
+          },
+          actions: workflow.actions || workflow.nodes || []
+        });
+        sendJson(res, 200, { package: packageData });
+      } catch (error) {
+        sendJson(res, 400, {
+          error: error.message || 'Workflow package could not be exported.',
+          code: error.code || 'WORKFLOW_PACKAGE_EXPORT_FAILED'
+        });
+      }
+      return true;
+    }
 
     // GET — List Workflows
     if (method === 'GET' && (pathname === '/api/crm/workflows' || pathname === '/api/workflows')) {
