@@ -8384,13 +8384,20 @@ const server = createServer(async (req, res) => {
         await saveState();
       } else {
         const defaults = getDefaultIntegrations();
-        state.records.integrations[agency.id] = state.records.integrations[agency.id].map(item => {
-          const def = defaults.find(d => d.id === item.id);
-          if (def && item.status === 'connected' && !item.verifiedAt) {
-            return { ...item, connected: false, status: 'unconfigured', accountName: '' };
+        const existing = state.records.integrations[agency.id];
+        const merged = defaults.map(def => {
+          const item = existing.find(current => current.id === def.id);
+          if (!item) return def;
+          if (item.status === 'connected' && !item.verifiedAt) {
+            return { ...def, ...item, connected: false, status: 'unconfigured', accountName: '' };
           }
-          return item;
+          return { ...def, ...item };
         });
+        const knownIds = new Set(defaults.map(def => def.id));
+        state.records.integrations[agency.id] = [
+          ...merged,
+          ...existing.filter(item => !knownIds.has(item.id))
+        ];
       }
       return sendJson(res, 200, { integrations: state.records.integrations[agency.id] });
     }
@@ -8471,7 +8478,15 @@ const server = createServer(async (req, res) => {
         try {
           await secretResolver.store(secretRef, secret);
         } catch (vaultErr) {
-          console.warn('[VAULT] Failed to encrypt integration secret:', vaultErr.message);
+          auditLog('integration.secret_store_failed', actor, {
+            integrationId,
+            code: vaultErr.code || 'VAULT_STORE_FAILED'
+          });
+          return sendJson(res, 503, {
+            success: false,
+            code: 'INTEGRATION_SECRET_STORE_FAILED',
+            error: 'The provider credential could not be saved securely. The integration was not connected.'
+          });
         }
       }
 
