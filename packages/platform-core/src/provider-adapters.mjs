@@ -184,7 +184,19 @@ export const sendgridEmailAdapter = Object.freeze({
     if (input.text) content.push({ type: 'text/plain', value: input.text });
     if (input.html) content.push({ type: 'text/html', value: input.html });
     const body = {
-      personalizations: [{ to: input.to, ...(payload.cc ? { cc: emailRecipients(payload.cc) } : {}), ...(payload.bcc ? { bcc: emailRecipients(payload.bcc) } : {}) }],
+      personalizations: [{
+        to: input.to,
+        ...(payload.cc ? { cc: emailRecipients(payload.cc) } : {}),
+        ...(payload.bcc ? { bcc: emailRecipients(payload.bcc) } : {}),
+        ...(tenantId && locationId ? {
+          custom_args: {
+            operza_agency_id: String(tenantId),
+            operza_location_id: String(locationId),
+            ...(payload.contactId ? { operza_contact_id: String(payload.contactId) } : {}),
+            ...(payload.messageId || payload.id ? { operza_message_id: String(payload.messageId || payload.id) } : {})
+          }
+        } : {})
+      }],
       from: { email: config.senderEmail, ...(config.senderName ? { name: config.senderName } : {}) },
       subject: input.subject, content
     };
