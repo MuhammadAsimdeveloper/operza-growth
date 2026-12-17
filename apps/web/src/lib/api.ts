@@ -153,6 +153,11 @@ export const api = {
         headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
         body: JSON.stringify(data)
       }),
+    cancelPublic: (slug: string, cancellationToken: string) =>
+      request<{ success: boolean; cancelled: boolean; message: string }>(
+        `/api/events/public/${encodeURIComponent(slug)}/cancel`,
+        { method: 'POST', body: JSON.stringify({ cancellationToken }) }
+      ),
   },
   calendars: {
     getPublic: (idOrSlug: string, date?: string) =>
