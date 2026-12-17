@@ -76,14 +76,11 @@ export function createS3CompatibleObjectStorage(config = {}, {
       ...(sessionToken ? ['x-amz-security-token:' + sessionToken + '\n'] : [])
     ].join('');
     const signedHeaders = ['content-type', 'host', 'x-amz-content-sha256', 'x-amz-date', ...(sessionToken ? ['x-amz-security-token'] : [])].join(';');
-    const canonicalRequest = [
-      method,
-      canonicalUri,
-      '',
-      canonicalHeaders,
-      signedHeaders,
-      payloadHash
-    ].join('\n');
+    const canonicalRequest = method + '\n' +
+      canonicalUri + '\n\n' +
+      canonicalHeaders +
+      signedHeaders + '\n' +
+      payloadHash;
     const scope = dateStamp + '/' + region + '/s3/aws4_request';
     const stringToSign = [
       'AWS4-HMAC-SHA256',
