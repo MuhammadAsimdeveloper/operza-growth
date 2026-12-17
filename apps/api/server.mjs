@@ -8385,7 +8385,9 @@ const server = createServer(async (req, res) => {
       pgPool,
       sendJson,
       readBody,
-      auditLog
+      auditLog,
+      resolveTxt: (hostname) => dns.resolveTxt(hostname),
+      resolveCname: (hostname) => dns.resolveCname(hostname)
     });
     if ((await handleDomainsRoute({ method, pathname, req, res, agency, activeLocation, actor })) !== false) {
       return;
