@@ -73,6 +73,7 @@ import { createAiPlatformRoutes } from './routes/ai.mjs';
 import { createDomainsRoutes } from './routes/domains.mjs';
 import { createPhase7Routes } from './routes/phase7.mjs';
 import { createGdprRoutes } from './routes/gdpr.mjs';
+import { checkActorPermission } from '../../packages/platform-core/src/security/route-authz.mjs';
 import { validateFileSignature, createClamAvScanner } from '../../packages/platform-core/src/security/upload-scanner.mjs';
 import { createObjectStorageFromEnv, createTenantMediaObjectKey } from '../../packages/platform-core/src/storage/s3-compatible-object-store.mjs';
 import { verifySendGridEventSignature, normaliseSendGridEvent } from '../../packages/platform-core/src/communications/sendgrid-webhook.mjs';
@@ -6149,6 +6150,9 @@ const server = createServer(async (req, res) => {
     // ═════════════════════════════════════════════════════════════
 
     if (method === 'POST' && pathname.startsWith('/api/social/publish/')) {
+      if (!checkActorPermission(actor, 'marketing:publish', ['marketing:manage', 'agency:manage'])) {
+        return sendJson(res, 403, { error: 'Social publishing permission required.', code: 'FORBIDDEN' });
+      }
       const postId = pathname.replace('/api/social/publish/', '').trim();
       state.records.socialPosts = state.records.socialPosts || [];
       const post = state.records.socialPosts.find(
