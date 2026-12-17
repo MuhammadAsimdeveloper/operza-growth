@@ -133,3 +133,58 @@ test('event public registration fails closed without persistent storage', async 
   assert.equal(result.status, 503);
   assert.equal(result.body.code, 'EVENT_STORAGE_UNAVAILABLE');
 });
+
+test('event owner can cancel an active or unpaid attendee registration within the tenant', async () => {
+  const eventId = '11111111-1111-4111-8111-111111111111';
+  const registrationId = '22222222-2222-4222-8222-222222222222';
+  const statements = [];
+  const pool = tenantPool(async (sql, params) => {
+    statements.push({ sql, params });
+    if (sql.includes('UPDATE event_registrations')) {
+      return { rows: [{
+        id: registrationId,
+        event_id: eventId,
+        ticket_type_id: 'ticket-1',
+        attendee_name: 'Jane Doe',
+        attendee_email: 'jane@example.com',
+        attendee_phone: '',
+        ticket_code: 'REVOKED-TICKET-CODE',
+        status: 'cancelled',
+        answers: {},
+        registered_at: '2026-12-17T00:00:00.000Z'
+      }] };
+    }
+    return { rows: [] };
+  });
+  const { req, res, ctx, result } = makeContext({
+    method: 'POST',
+    pathname: '/api/events/' + eventId + '/attendees/' + registrationId + '/cancel',
+    pool
+  });
+
+  assert.equal(await handleEventsRoutes(req, res, ctx), true);
+  assert.equal(result.status, 200);
+  assert.equal(result.body.attendee.status, 'cancelled');
+  assert.equal('ticketCode' in result.body.attendee, false);
+  const update = statements.find((call) => call.sql.includes('UPDATE event_registrations'));
+  assert.deepEqual(update.params, ['agency-1', 'location-1', eventId, registrationId]);
+  assert.match(update.sql, /status IN \('registered', 'pending_payment'\)/);
+});
+
+test('event cancellation rejects checked-in registrations and does not issue a refund', async () => {
+  const eventId = '11111111-1111-4111-8111-111111111111';
+  const registrationId = '22222222-2222-4222-8222-222222222222';
+  const pool = tenantPool(async (sql) => {
+    if (sql.includes('UPDATE event_registrations')) return { rows: [] };
+    if (sql.includes('SELECT status FROM event_registrations')) return { rows: [{ status: 'checked_in' }] };
+    return { rows: [] };
+  });
+  const { req, res, ctx, result } = makeContext({
+    method: 'POST',
+    pathname: '/api/events/' + eventId + '/attendees/' + registrationId + '/cancel',
+    pool
+  });
+  assert.equal(await handleEventsRoutes(req, res, ctx), true);
+  assert.equal(result.status, 409);
+  assert.equal(result.body.code, 'EVENT_REGISTRATION_NOT_CANCELLABLE');
+});
