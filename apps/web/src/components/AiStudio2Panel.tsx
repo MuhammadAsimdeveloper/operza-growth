@@ -2,6 +2,13 @@ import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { request } from '../lib/api';
 import { Badge, EmptyState } from './ui';
+import {
+  AI_AGENT_TOOL_OPTIONS,
+  DEFAULT_AGENT_TOOLS,
+  buildAiAgentPayload,
+  formatMicrocentsUsd,
+  parseAllowedTools
+} from '../lib/ai-studio-utils.mjs';
 
 interface ModelEntry {
   provider: string;
@@ -11,162 +18,574 @@ interface ModelEntry {
   toolCalling: boolean;
   paid: boolean;
 }
-
 interface SpecialistEntry {
   type: string;
   purpose: string;
   allowedTools: string[];
   approvalPolicy: string;
 }
-
 interface AgentRow {
   id: string;
   name: string;
   persona: string;
+  provider: string;
   model: string;
   status: string;
   max_steps: number;
+  max_tokens_per_run?: number;
+  allowed_tools?: string[] | string;
+  version?: number;
+  created_at?: string;
 }
-
 interface RunRow {
   id: string;
   model: string;
   status: string;
   steps_count: number;
   estimated_cost_microcents: number;
+  duration_ms?: number;
+  error_code?: string;
   created_at: string;
+}
+interface MemoryRow {
+  id: string;
+  scope: 'user' | 'agency';
+  memory_key: string;
+  content: string;
+  expires_at?: string | null;
+  created_at: string;
+}
+interface PersistenceState {
+  mode: 'postgres' | 'json';
+  available: boolean;
+  required?: string;
+}
+interface AgentDraft {
+  name: string;
+  persona: string;
+  modelId: string;
+  systemPrompt: string;
+  maxSteps: number;
+  maxTokensPerRun: number;
+  allowedTools: string[];
+}
+type StudioTab = 'agents' | 'models' | 'runs' | 'memory' | 'evals';
+
+const TABS: Array<{ id: StudioTab; label: string }> = [
+  { id: 'agents', label: 'Agents & Templates' },
+  { id: 'models', label: 'Model Gateway' },
+  { id: 'runs', label: 'Run History' },
+  { id: 'memory', label: 'Memory' },
+  { id: 'evals', label: 'Safety & Evals' }
+];
+
+const INITIAL_DRAFT: AgentDraft = {
+  name: '',
+  persona: 'executive',
+  modelId: 'operza-deterministic-v1',
+  systemPrompt: 'You are an Operza workspace agent. Follow workspace policies, use only assigned tools, and never claim an action succeeded unless the platform confirms it.',
+  maxSteps: 6,
+  maxTokensPerRun: 4096,
+  allowedTools: [...DEFAULT_AGENT_TOOLS]
+};
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : 'The request could not be completed.';
+}
+
+function dateLabel(value?: string): string {
+  if (!value) return 'Not recorded';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? 'Not recorded' : date.toLocaleString();
 }
 
 export function AiStudio2Panel() {
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<'agents' | 'models' | 'runs' | 'evals'>('agents');
-  const [newAgentName, setNewAgentName] = useState('');
+  const [tab, setTab] = useState<StudioTab>('agents');
+  const [createOpen, setCreateOpen] = useState(false);
+  const [savingAgent, setSavingAgent] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [draft, setDraft] = useState<AgentDraft>(INITIAL_DRAFT);
+
+  const [memoryOpen, setMemoryOpen] = useState(false);
+  const [memoryKey, setMemoryKey] = useState('');
+  const [memoryContent, setMemoryContent] = useState('');
+  const [memoryScope, setMemoryScope] = useState<'user' | 'agency'>('user');
+  const [memoryConsent, setMemoryConsent] = useState(false);
+  const [savingMemory, setSavingMemory] = useState(false);
+  const [memoryError, setMemoryError] = useState<string | null>(null);
+
+  const [evalRunning, setEvalRunning] = useState(false);
+  const [evalError, setEvalError] = useState<string | null>(null);
   const [evalSummary, setEvalSummary] = useState<{ passed: boolean; passedCases: number; totalCases: number } | null>(null);
 
-  const { data: modelsData } = useQuery<{ models?: ModelEntry[] }>({
+  const modelsQuery = useQuery<{ models?: ModelEntry[] }>({
     queryKey: ['ai', 'v2', 'models'],
-    queryFn: () => request('/api/ai/v2/models'),
+    queryFn: () => request('/api/ai/v2/models')
   });
-
-  const { data: specialistsData } = useQuery<{ specialists?: SpecialistEntry[] }>({
+  const specialistsQuery = useQuery<{ specialists?: SpecialistEntry[] }>({
     queryKey: ['ai', 'v2', 'specialists'],
-    queryFn: () => request('/api/ai/v2/specialists'),
+    queryFn: () => request('/api/ai/v2/specialists')
   });
-
-  const { data: agentsData } = useQuery<{ agents?: AgentRow[] }>({
+  const agentsQuery = useQuery<{ agents?: AgentRow[]; persistence?: PersistenceState }>({
     queryKey: ['ai', 'v2', 'agents'],
-    queryFn: () => request('/api/ai/v2/agents'),
+    queryFn: () => request('/api/ai/v2/agents')
   });
-
-  const { data: runsData } = useQuery<{ runs?: RunRow[] }>({
+  const runsQuery = useQuery<{ runs?: RunRow[]; persistence?: PersistenceState }>({
     queryKey: ['ai', 'v2', 'runs'],
-    queryFn: () => request('/api/ai/v2/runs'),
+    queryFn: () => request('/api/ai/v2/runs')
+  });
+  const memoriesQuery = useQuery<{ memories?: MemoryRow[]; persistence?: PersistenceState }>({
+    queryKey: ['ai', 'v2', 'memories'],
+    queryFn: () => request('/api/ai/v2/memories')
   });
 
-  const handleCreateAgent = async () => {
-    if (!newAgentName.trim()) return;
-    await request('/api/ai/v2/agents', {
-      method: 'POST',
-      body: JSON.stringify({ name: newAgentName.trim(), persona: 'executive', model: 'operza-deterministic-v1' }),
-    });
-    setNewAgentName('');
-    await queryClient.invalidateQueries({ queryKey: ['ai', 'v2', 'agents'] });
+  const models = modelsQuery.data?.models ?? [];
+  const agents = agentsQuery.data?.agents ?? [];
+  const runs = runsQuery.data?.runs ?? [];
+  const memories = memoriesQuery.data?.memories ?? [];
+  const persistence = agentsQuery.data?.persistence ?? runsQuery.data?.persistence ?? memoriesQuery.data?.persistence;
+  const storageUnavailable = persistence?.available === false;
+  const selectedModel = models.find((model) => model.modelId === draft.modelId);
+
+  const updateDraft = (patch: Partial<AgentDraft>) => {
+    setDraft((current) => ({ ...current, ...patch }));
+  };
+
+  const selectSpecialist = (specialist: SpecialistEntry) => {
+    const readableName = specialist.type.split('_')
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(' ');
+    setDraft((current) => ({
+      ...current,
+      name: readableName + ' Agent',
+      persona: specialist.type,
+      systemPrompt: 'Role: ' + readableName + '\n\nPurpose: ' + specialist.purpose +
+        '\n\nOperate only within selected tool permissions. Prefer read-only actions. ' +
+        'Require human approval for external communication, financial changes and destructive actions.',
+      allowedTools: [...DEFAULT_AGENT_TOOLS]
+    }));
+    setCreateError(null);
+    setNotice('Loaded ' + readableName + ' as a starting template. Review its instructions and permissions before saving.');
+    setCreateOpen(true);
+  };
+
+  const handleCreateAgent = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (savingAgent) return;
+    setSavingAgent(true);
+    setCreateError(null);
+    setNotice(null);
+    try {
+      const payload = buildAiAgentPayload({ ...draft, models });
+      await request('/api/ai/v2/agents', {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      });
+      await queryClient.invalidateQueries({ queryKey: ['ai', 'v2', 'agents'] });
+      setDraft(INITIAL_DRAFT);
+      setCreateOpen(false);
+      setNotice('Agent configuration saved to this workspace.');
+    } catch (error) {
+      setCreateError(errorMessage(error));
+    } finally {
+      setSavingAgent(false);
+    }
+  };
+
+  const handleCreateMemory = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (savingMemory) return;
+    if (!memoryConsent) {
+      setMemoryError('Explicit consent is required before saving an AI memory.');
+      return;
+    }
+    setSavingMemory(true);
+    setMemoryError(null);
+    try {
+      await request('/api/ai/v2/memories', {
+        method: 'POST',
+        body: JSON.stringify({
+          scope: memoryScope,
+          memoryKey: memoryKey.trim(),
+          content: memoryContent.trim(),
+          consentGranted: true
+        })
+      });
+      await queryClient.invalidateQueries({ queryKey: ['ai', 'v2', 'memories'] });
+      setMemoryKey('');
+      setMemoryContent('');
+      setMemoryConsent(false);
+      setMemoryOpen(false);
+      setNotice('Consent-backed memory saved.');
+    } catch (error) {
+      setMemoryError(errorMessage(error));
+    } finally {
+      setSavingMemory(false);
+    }
   };
 
   const handleRunEval = async () => {
-    const res = await request<{ evalResult?: { passed: boolean; passedCases: number; totalCases: number } }>('/api/ai/v2/evals/run', {
-      method: 'POST',
-      body: '{}',
-    });
-    if (res?.evalResult) setEvalSummary(res.evalResult);
+    setEvalRunning(true);
+    setEvalError(null);
+    try {
+      const result = await request<{ evalResult?: { passed: boolean; passedCases: number; totalCases: number } }>(
+        '/api/ai/v2/evals/run',
+        { method: 'POST', body: '{}' }
+      );
+      if (result?.evalResult) setEvalSummary(result.evalResult);
+    } catch (error) {
+      setEvalError(errorMessage(error));
+    } finally {
+      setEvalRunning(false);
+    }
+  };
+
+  const toggleTool = (toolId: string) => {
+    setDraft((current) => ({
+      ...current,
+      allowedTools: current.allowedTools.includes(toolId)
+        ? current.allowedTools.filter((id) => id !== toolId)
+        : [...current.allowedTools, toolId]
+    }));
   };
 
   return (
-    <div style={{ border: '1px solid var(--line)', borderRadius: 12, padding: 16, marginBottom: 18, background: 'var(--surface)' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+    <section className="ai-studio" aria-label="AI Agent Studio">
+      <div className="ai-studio__toolbar">
         <div>
-          <div style={{ fontWeight: 700, fontSize: 15 }}>AI Studio 2.0 &amp; Bounded Agent Runtime</div>
-          <div style={{ fontSize: 12, opacity: 0.75 }}>
-            Models: {modelsData?.models?.length ?? 0} · Specialists: {specialistsData?.specialists?.length ?? 0} · Custom Agents: {agentsData?.agents?.length ?? 0}
+          <div className="ai-studio__summary">
+            <span>{agents.length} custom agents</span>
+            <span>{models.length} listed models</span>
+            <span>{runs.length} run records</span>
+            <span>{memories.length} memories</span>
           </div>
+          {persistence && (
+            <div className="ai-studio__storage">
+              Storage: <strong>{persistence.mode === 'postgres' ? 'PostgreSQL' : 'JSON fallback'}</strong>
+              {storageUnavailable
+                ? ' · Durable agent saving is unavailable in this mode.'
+                : ' · Tenant-scoped persistence active.'}
+            </div>
+          )}
         </div>
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          {(['agents', 'models', 'runs', 'evals'] as const).map((t) => (
-            <button
-              key={t}
-              type="button"
-              className={tab === t ? 'btn btn--primary' : 'btn btn--ghost'}
-              onClick={() => setTab(t)}
-            >
-              {t === 'agents' ? 'Agents & Specialists' : t === 'models' ? 'Model Gateway' : t === 'runs' ? 'Runs & Cost' : 'Safety & Evals'}
-            </button>
-          ))}
+        <button
+          type="button"
+          className="btn btn--primary"
+          onClick={() => { setCreateError(null); setCreateOpen((open) => !open); }}
+        >
+          {createOpen ? 'Close editor' : 'Create agent'}
+        </button>
+      </div>
+
+      {storageUnavailable && (
+        <div className="callout callout--warn" role="status">
+          AI Studio records need PostgreSQL. You can inspect models and run local safety evaluations here,
+          but agent configurations, run records and memory cannot be saved while this workspace uses JSON mode.
         </div>
+      )}
+      {notice && <div className="callout callout--info" role="status">{notice}</div>}
+
+      <div className="ai-studio__tabs" role="tablist" aria-label="AI Studio sections">
+        {TABS.map((item) => (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === item.id}
+            className={tab === item.id ? 'ai-studio__tab is-active' : 'ai-studio__tab'}
+            key={item.id}
+            onClick={() => setTab(item.id)}
+          >
+            {item.label}
+          </button>
+        ))}
       </div>
 
       {tab === 'agents' && (
-        <div>
-          <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
-            <input
-              className="input"
-              placeholder="New agent name..."
-              value={newAgentName}
-              onChange={(e) => setNewAgentName(e.target.value)}
-            />
-            <button type="button" className="btn btn--primary" onClick={handleCreateAgent}>Create Agent</button>
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 8 }}>
-            {(specialistsData?.specialists || []).map((sp) => (
-              <div key={sp.type} style={{ border: '1px solid var(--line)', borderRadius: 8, padding: 10, fontSize: 12 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
-                  <strong>{sp.type}</strong>
-                  <Badge tone="blue">{sp.approvalPolicy}</Badge>
+        <div className="ai-studio__content">
+          {createOpen && (
+            <form className="ai-studio__editor" onSubmit={handleCreateAgent}>
+              <div className="ai-studio__editor-head">
+                <div>
+                  <h3>Agent configuration</h3>
+                  <p>Define its role, model, instructions, execution limits and permitted tools.</p>
                 </div>
-                <div style={{ opacity: 0.78 }}>{sp.purpose}</div>
+                <Badge tone="blue">Bounded runtime</Badge>
               </div>
+              <div className="ai-studio__form-grid">
+                <label className="field">
+                  <span>Agent name</span>
+                  <input
+                    className="input"
+                    maxLength={80}
+                    required
+                    value={draft.name}
+                    onChange={(event) => updateDraft({ name: event.target.value })}
+                    placeholder="e.g. Lead qualification assistant"
+                  />
+                </label>
+                <label className="field">
+                  <span>Persona</span>
+                  <select className="select" value={draft.persona}
+                    onChange={(event) => updateDraft({ persona: event.target.value })}>
+                    {['executive', 'sales', 'support', 'marketing', 'research', 'operations'].map((persona) => (
+                      <option key={persona} value={persona}>{persona.replaceAll('_', ' ')}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field ai-studio__field-wide">
+                  <span>Model and provider</span>
+                  <select className="select" value={draft.modelId}
+                    onChange={(event) => updateDraft({ modelId: event.target.value })}>
+                    {models.map((model) => (
+                      <option key={model.modelId} value={model.modelId} disabled={model.readiness === 'unavailable'}>
+                        {model.modelId} · {model.provider} · {model.readiness}
+                      </option>
+                    ))}
+                  </select>
+                  <small>{selectedModel?.paid
+                    ? 'Paid provider model. Calls are subject to provider configuration and workspace budget.'
+                    : 'Local deterministic model. Selecting it does not invoke a paid provider.'}</small>
+                </label>
+                <label className="field ai-studio__field-wide">
+                  <span>System instructions</span>
+                  <textarea className="textarea" rows={5} maxLength={20000}
+                    value={draft.systemPrompt}
+                    onChange={(event) => updateDraft({ systemPrompt: event.target.value })} />
+                </label>
+                <label className="field">
+                  <span>Maximum steps per run</span>
+                  <input className="input" type="number" min={1} max={25} value={draft.maxSteps}
+                    onChange={(event) => updateDraft({ maxSteps: Number(event.target.value) })} />
+                </label>
+                <label className="field">
+                  <span>Maximum tokens per run</span>
+                  <input className="input" type="number" min={128} max={8192} step={128} value={draft.maxTokensPerRun}
+                    onChange={(event) => updateDraft({ maxTokensPerRun: Number(event.target.value) })} />
+                </label>
+              </div>
+              <div className="ai-studio__permissions">
+                <div>
+                  <h4>Permitted tools</h4>
+                  <p>Tools are allowlisted per agent. Financial actions remain subject to admin authorization and separate human approval.</p>
+                </div>
+                <div className="ai-studio__tool-list">
+                  {AI_AGENT_TOOL_OPTIONS.map((tool) => (
+                    <label className="ai-studio__tool" key={tool.id}>
+                      <input type="checkbox" checked={draft.allowedTools.includes(tool.id)}
+                        onChange={() => toggleTool(tool.id)} />
+                      <span><strong>{tool.label}</strong><small>{tool.risk} · {tool.description}</small></span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+              {createError && <div className="callout callout--danger" role="alert">{createError}</div>}
+              <div className="ai-studio__actions">
+                <button type="button" className="btn btn--ghost" onClick={() => setCreateOpen(false)} disabled={savingAgent}>Cancel</button>
+                <button type="submit" className="btn btn--primary"
+                  disabled={savingAgent || storageUnavailable || !selectedModel || selectedModel.readiness === 'unavailable'}>
+                  {savingAgent ? 'Saving…' : 'Save agent'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          <div className="ai-studio__section-head">
+            <div><h3>Workspace agents</h3><p>Saved agent records in the active agency and location.</p></div>
+            {agentsQuery.isLoading && <Badge>Loading…</Badge>}
+          </div>
+          {agentsQuery.isError ? (
+            <div className="callout callout--danger">Could not load agent records. Check the API connection and refresh.</div>
+          ) : agents.length === 0 ? (
+            <EmptyState icon="bot" title="No custom agents yet" text="Create a bounded agent or start from a specialist template below." />
+          ) : (
+            <div className="ai-studio__cards">
+              {agents.map((agent) => {
+                const tools = parseAllowedTools(agent.allowed_tools);
+                return (
+                  <article className="ai-studio__agent" key={agent.id}>
+                    <div className="ai-studio__agent-top">
+                      <div><h4>{agent.name}</h4><p>{agent.persona} · {agent.provider} / {agent.model}</p></div>
+                      <Badge tone={agent.status === 'active' ? 'green' : 'default'}>{agent.status}</Badge>
+                    </div>
+                    <div className="ai-studio__agent-meta">
+                      <span>{agent.max_steps} max steps</span>
+                      <span>{agent.max_tokens_per_run ?? '—'} max tokens</span>
+                      <span>v{agent.version ?? 1}</span>
+                    </div>
+                    <div className="ai-studio__chips">
+                      {tools.length
+                        ? tools.map((tool) => <Badge key={tool}>{tool}</Badge>)
+                        : <span className="ai-studio__muted">No tool allowlist recorded</span>}
+                    </div>
+                    <div className="ai-studio__muted">Created {dateLabel(agent.created_at)}</div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="ai-studio__section-head ai-studio__section-head--spaced">
+            <div><h3>Specialist starting points</h3><p>Templates seed instructions only. Review tools and permissions before saving.</p></div>
+          </div>
+          <div className="ai-studio__cards">
+            {(specialistsQuery.data?.specialists || []).map((specialist) => (
+              <article className="ai-studio__template" key={specialist.type}>
+                <div className="ai-studio__agent-top">
+                  <h4>{specialist.type.replaceAll('_', ' ')}</h4>
+                  <Badge tone="blue">{specialist.approvalPolicy}</Badge>
+                </div>
+                <p>{specialist.purpose}</p>
+                <div className="ai-studio__muted">Suggested tools: {specialist.allowedTools.join(', ') || 'None'}</div>
+                <button type="button" className="btn btn--secondary btn--sm" onClick={() => selectSpecialist(specialist)}>Use template</button>
+              </article>
             ))}
           </div>
         </div>
       )}
 
       {tab === 'models' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12 }}>
-          {(modelsData?.models || []).map((m) => (
-            <div key={m.modelId} style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--line)', paddingBottom: 4 }}>
-              <span><strong>{m.modelId}</strong> ({m.provider}) · {m.contextWindow.toLocaleString()} ctx</span>
-              <Badge tone={m.readiness === 'operationally_verified' ? 'green' : 'amber'}>{m.readiness}</Badge>
+        <div className="ai-studio__content">
+          <div className="ai-studio__section-head">
+            <div><h3>Model gateway</h3><p>Unavailable models cannot be selected for a new agent.</p></div>
+            {modelsQuery.isLoading && <Badge>Loading…</Badge>}
+          </div>
+          {modelsQuery.isError ? (
+            <div className="callout callout--danger">Model registry could not be loaded.</div>
+          ) : (
+            <div className="ai-studio__cards">
+              {models.map((model) => (
+                <article className="ai-studio__model" key={model.modelId}>
+                  <div className="ai-studio__agent-top">
+                    <div><h4>{model.modelId}</h4><p>{model.provider} · {model.contextWindow.toLocaleString()} context tokens</p></div>
+                    <Badge tone={model.readiness === 'operationally_verified' ? 'green' : model.readiness === 'unavailable' ? 'red' : 'amber'}>{model.readiness}</Badge>
+                  </div>
+                  <div className="ai-studio__agent-meta">
+                    <span>{model.paid ? 'Paid provider' : 'Local / no provider charge'}</span>
+                    <span>{model.toolCalling ? 'Tool calling' : 'No tool calling'}</span>
+                  </div>
+                </article>
+              ))}
             </div>
-          ))}
+          )}
         </div>
       )}
 
       {tab === 'runs' && (
-        (runsData?.runs || []).length === 0 ? (
-          <EmptyState icon="sparkles" title="No AI 2.0 runs recorded" text="Agent runs, step plans, and token cost estimates appear here." />
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12 }}>
-            {(runsData?.runs || []).map((r) => (
-              <div key={r.id} style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--line)', paddingBottom: 4 }}>
-                <span>{r.model} · {r.steps_count} steps</span>
-                <Badge tone={r.status === 'completed' ? 'green' : 'amber'}>{r.status}</Badge>
-              </div>
-            ))}
+        <div className="ai-studio__content">
+          <div className="callout callout--info">
+            Run records currently represent validated agent plans stored by the API. This screen does not claim those plans have executed tools or completed an autonomous task.
           </div>
-        )
-      )}
-
-      {tab === 'evals' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12 }}>
-          <div>
-            <button type="button" className="btn btn--primary" onClick={handleRunEval}>Run Deterministic Eval Gate</button>
-          </div>
-          {evalSummary && (
-            <Badge tone={evalSummary.passed ? 'green' : 'red'}>
-              {evalSummary.passed ? `PASS (${evalSummary.passedCases}/${evalSummary.totalCases})` : 'FAIL'}
-            </Badge>
+          {runsQuery.isError ? (
+            <div className="callout callout--danger">Run history could not be loaded.</div>
+          ) : runs.length === 0 ? (
+            <EmptyState icon="activity" title="No run records yet" text="Validated run plans and cost records appear here when recorded." />
+          ) : (
+            <div className="ai-studio__run-list">
+              {runs.map((run) => (
+                <article className="ai-studio__run" key={run.id}>
+                  <div>
+                    <strong>{run.model}</strong>
+                    <div className="ai-studio__muted">{dateLabel(run.created_at)} · {run.steps_count} planned steps</div>
+                    {run.error_code && <div className="ai-studio__muted">Error: {run.error_code}</div>}
+                  </div>
+                  <div className="ai-studio__run-meta">
+                    <Badge tone={run.status === 'completed' ? 'green' : run.status === 'running' ? 'amber' : 'default'}>{run.status}</Badge>
+                    <span>{formatMicrocentsUsd(run.estimated_cost_microcents)}</span>
+                  </div>
+                </article>
+              ))}
+            </div>
           )}
         </div>
       )}
-    </div>
+
+      {tab === 'memory' && (
+        <div className="ai-studio__content">
+          <div className="ai-studio__section-head">
+            <div><h3>Workspace and personal memory</h3><p>Memory is tenant-scoped and requires explicit consent when created.</p></div>
+            <button type="button" className="btn btn--secondary btn--sm"
+              onClick={() => { setMemoryError(null); setMemoryOpen((open) => !open); }}>
+              {memoryOpen ? 'Close' : 'Add memory'}
+            </button>
+          </div>
+          {memoryOpen && (
+            <form className="ai-studio__editor" onSubmit={handleCreateMemory}>
+              <div className="ai-studio__form-grid">
+                <label className="field">
+                  <span>Memory key</span>
+                  <input className="input" maxLength={120} required value={memoryKey}
+                    onChange={(event) => setMemoryKey(event.target.value)} placeholder="e.g. preferred_reply_tone" />
+                </label>
+                <label className="field">
+                  <span>Memory scope</span>
+                  <select className="select" value={memoryScope}
+                    onChange={(event) => setMemoryScope(event.target.value as 'user' | 'agency')}>
+                    <option value="user">Personal to this user</option>
+                    <option value="agency">Shared with this agency workspace</option>
+                  </select>
+                </label>
+                <label className="field ai-studio__field-wide">
+                  <span>Memory content</span>
+                  <textarea className="textarea" rows={3} maxLength={4000} required value={memoryContent}
+                    onChange={(event) => setMemoryContent(event.target.value)} />
+                </label>
+              </div>
+              <label className="ai-studio__consent">
+                <input type="checkbox" checked={memoryConsent} onChange={(event) => setMemoryConsent(event.target.checked)} />
+                I consent to save this information in AI memory for the selected scope.
+              </label>
+              {memoryError && <div className="callout callout--danger" role="alert">{memoryError}</div>}
+              <div className="ai-studio__actions">
+                <button type="button" className="btn btn--ghost" onClick={() => setMemoryOpen(false)} disabled={savingMemory}>Cancel</button>
+                <button type="submit" className="btn btn--primary"
+                  disabled={savingMemory || storageUnavailable || !memoryConsent || !memoryKey.trim() || !memoryContent.trim()}>
+                  {savingMemory ? 'Saving…' : 'Save consented memory'}
+                </button>
+              </div>
+            </form>
+          )}
+          {memoriesQuery.isError ? (
+            <div className="callout callout--danger">Memory list could not be loaded.</div>
+          ) : memories.length === 0 ? (
+            <EmptyState icon="brain" title="No memory records" text="Save an explicit, consented note to create a user or agency memory." />
+          ) : (
+            <div className="ai-studio__memory-list">
+              {memories.map((memory) => (
+                <article className="ai-studio__memory" key={memory.id}>
+                  <div className="ai-studio__agent-top"><strong>{memory.memory_key}</strong><Badge>{memory.scope}</Badge></div>
+                  <p>{memory.content}</p>
+                  <div className="ai-studio__muted">
+                    Saved {dateLabel(memory.created_at)}
+                    {memory.expires_at ? ' · Expires ' + dateLabel(memory.expires_at) : ''}
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === 'evals' && (
+        <div className="ai-studio__content">
+          <div className="ai-studio__section-head">
+            <div><h3>Deterministic safety evaluation</h3><p>Run the built-in evaluation suite before relying on agent behaviour.</p></div>
+            <button type="button" className="btn btn--primary" onClick={handleRunEval} disabled={evalRunning}>
+              {evalRunning ? 'Running evaluations…' : 'Run evaluation suite'}
+            </button>
+          </div>
+          {evalError && <div className="callout callout--danger" role="alert">{evalError}</div>}
+          {evalSummary && (
+            <div className="ai-studio__eval-result">
+              <Badge tone={evalSummary.passed ? 'green' : 'red'}>{evalSummary.passed ? 'Passed' : 'Failed'}</Badge>
+              <strong>{evalSummary.passedCases} / {evalSummary.totalCases} cases passed</strong>
+            </div>
+          )}
+          {!evalSummary && (
+            <EmptyState icon="shield-check" title="No evaluation run in this session" text="The evaluation endpoint runs deterministic policy and agent-plan checks." />
+          )}
+        </div>
+      )}
+    </section>
   );
 }
