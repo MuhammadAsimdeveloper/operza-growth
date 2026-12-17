@@ -18,6 +18,16 @@ function context(method, pathname, body = {}) {
       agency: { id: 'agency-1' },
       activeLocation: { id: 'location-1' },
       pgPool: null,
+      aiProviderGateway: {
+        listModels: () => [{
+          id: 'operza-deterministic-v1',
+          modelId: 'operza-deterministic-v1',
+          provider: 'local_embedded',
+          available: true,
+          providerStatus: 'sandbox_verified',
+          capabilities: { textGeneration: true, structuredOutput: true, toolCalling: true, audioInput: false, audioOutput: false }
+        }]
+      },
       readBody: async () => body,
       sendJson(_res, status, payload) {
         result.status = status;
