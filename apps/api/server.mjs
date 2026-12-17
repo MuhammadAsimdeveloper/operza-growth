@@ -74,6 +74,8 @@ import { createDomainsRoutes } from './routes/domains.mjs';
 import { createPhase7Routes } from './routes/phase7.mjs';
 import { createGdprRoutes } from './routes/gdpr.mjs';
 import { validateFileSignature, createClamAvScanner } from '../../packages/platform-core/src/security/upload-scanner.mjs';
+import { verifySendGridEventSignature, normaliseSendGridEvent } from '../../packages/platform-core/src/communications/sendgrid-webhook.mjs';
+import { runInTenantTx } from '../../packages/db/lib/tenant-tx.mjs';
 import { createAiProviderGateway, PROVIDER_STATUSES } from '../../packages/platform-core/src/ai/provider-gateway.mjs';
 import { createAiCostGovernance } from '../../packages/platform-core/src/ai/cost-governance.mjs';
 import { createAiToolRegistry, TOOL_RISK_CLASSES } from '../../packages/platform-core/src/ai/tool-registry-v2.mjs';
@@ -397,6 +399,7 @@ const secret = String(process.env.SESSION_SECRET || 'operza-local-development-se
 const STRIPE_WEBHOOK_SECRET = process.env.STRIPE_WEBHOOK_SECRET || '';
 const TWILIO_AUTH_TOKEN = process.env.TWILIO_AUTH_TOKEN || '';
 const SENDGRID_WEBHOOK_KEY = process.env.SENDGRID_WEBHOOK_KEY || '';
+const SENDGRID_WEBHOOK_PUBLIC_KEY = process.env.SENDGRID_WEBHOOK_PUBLIC_KEY || SENDGRID_WEBHOOK_KEY;
 
 // ─── Collections Schema ───────────────────────────────────────────────
 const collections = Object.freeze({
@@ -4325,45 +4328,186 @@ const server = createServer(async (req, res) => {
       return sendJson(res, 200, { received: true, messageSid, deliveryStatus });
     }
 
-    // SendGrid Event Webhook (delivered, bounce, spamreport, unsubscribe)
+    // SendGrid Event Webhook — signed, tenant-correlated, idempotent delivery ledger.
     if (method === 'POST' && pathname === '/api/webhooks/sendgrid/events') {
       const rawBody = await readRawBody(req);
-      let events = [];
+      if (!SENDGRID_WEBHOOK_PUBLIC_KEY) {
+        return sendJson(res, 503, {
+          error: 'SendGrid signed event verification is not configured. Set SENDGRID_WEBHOOK_PUBLIC_KEY.',
+          code: 'WEBHOOK_PUBLIC_KEY_REQUIRED'
+        });
+      }
+
+      const verification = verifySendGridEventSignature({
+        rawBody,
+        signature: req.headers['x-twilio-email-event-webhook-signature'],
+        timestamp: req.headers['x-twilio-email-event-webhook-timestamp'],
+        publicKey: SENDGRID_WEBHOOK_PUBLIC_KEY
+      });
+      if (!verification.valid) {
+        auditLog('webhook.sendgrid.signature_rejected', null, { code: verification.code });
+        return sendJson(res, 403, { error: 'SendGrid event signature verification failed.', code: verification.code });
+      }
+
+      let events;
       try {
         const parsed = JSON.parse(rawBody.toString('utf8'));
         events = Array.isArray(parsed) ? parsed : [parsed];
       } catch {
-        return sendJson(res, 400, { error: 'Invalid JSON payload' });
+        return sendJson(res, 400, { error: 'Invalid JSON payload', code: 'INVALID_WEBHOOK_JSON' });
+      }
+      if (events.length > 1000) {
+        return sendJson(res, 413, { error: 'SendGrid event batch exceeds 1,000 events.', code: 'WEBHOOK_BATCH_TOO_LARGE' });
       }
 
       let processed = 0;
-      for (const ev of events) {
-        const sgId = ev.sg_event_id || `${ev.sg_message_id || 'msg'}:${ev.event || 'unknown'}:${ev.timestamp || ''}`;
-        if (isWebhookReplay(`sendgrid_ev:${sgId}`)) continue;
-        processed++;
+      let duplicates = 0;
+      let uncorrelated = 0;
+      for (const rawEvent of events) {
+        const event = normaliseSendGridEvent(rawEvent);
+        if (!event.correlated) {
+          // Never infer tenant ownership from a recipient email address.
+          uncorrelated += 1;
+          continue;
+        }
+        const eventId = event.providerEventId ||
+          createHash('sha256').update([
+            event.providerMessageId, event.eventType, event.timestamp || ''
+          ].join(':')).digest('hex');
+        const statusMap = {
+          processed: 'processing',
+          deferred: 'processing',
+          delivered: 'delivered',
+          bounce: 'failed',
+          dropped: 'failed'
+        };
+        const deliveryStatus = statusMap[event.eventType] || null;
+        const emailHash = event.email
+          ? createHash('sha256').update(event.email).digest('hex')
+          : null;
+        const timestamp = event.timestamp ? new Date(event.timestamp * 1000) : null;
+        const tenantCtx = {
+          agencyId: event.tenantId,
+          locationId: event.locationId,
+          actorId: 'sendgrid-webhook'
+        };
 
-        const evType = String(ev.event || '').toLowerCase();
-        if (['spamreport', 'unsubscribe', 'group_unsubscribe'].includes(evType) && ev.email) {
-          const contact = (state.records.contacts || []).find(
-            c => c.email && c.email.toLowerCase().trim() === String(ev.email).toLowerCase().trim()
+        const result = await runInTenantTx(pgPool, tenantCtx, async tx => {
+          const message = await tx.query(
+            `SELECT id, contact_id
+             FROM messages
+             WHERE agency_id=$1 AND location_id=$2
+               AND provider='sendgrid' AND provider_message_id=$3
+             LIMIT 1`,
+            [tx.agencyId, tx.locationId, event.providerMessageId]
           );
-          if (contact) {
-            await recordInboundOptOut({
-              pgPool,
-              state,
-              agencyId: contact.agencyId,
-              locationId: contact.locationId,
-              contactId: contact.id,
-              channel: 'email',
-              proofRef: `sendgrid:${evType}`,
-              randomUUID
-            });
+          const matchedMessage = message.rows[0];
+          if (!matchedMessage) return { correlated: false, duplicate: false, contactId: null };
+
+          const inserted = await tx.query(
+            `INSERT INTO email_delivery_events (
+              agency_id, location_id, provider, provider_event_id,
+              provider_message_id, message_id, contact_id, event_type,
+              delivery_status, email_sha256, event_timestamp, metadata
+            ) VALUES ($1,$2,'sendgrid',$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb)
+            ON CONFLICT (agency_id, location_id, provider, provider_event_id) DO NOTHING
+            RETURNING id`,
+            [
+              tx.agencyId,
+              tx.locationId,
+              eventId,
+              event.providerMessageId,
+              matchedMessage.id,
+              matchedMessage.contact_id || null,
+              event.eventType || 'unknown',
+              deliveryStatus,
+              emailHash,
+              timestamp && !Number.isNaN(timestamp.getTime()) ? timestamp.toISOString() : null,
+              JSON.stringify({
+                category: String(rawEvent.category || '').slice(0, 120),
+                reason: String(rawEvent.reason || '').slice(0, 240),
+                response: String(rawEvent.response || '').slice(0, 240),
+                attempt: String(rawEvent.attempt || '').slice(0, 80)
+              })
+            ]
+          );
+          if (!inserted.rows[0]) return { correlated: true, duplicate: true, contactId: matchedMessage.contact_id || null };
+
+          if (deliveryStatus) {
+            await tx.query(
+              `UPDATE messages
+               SET delivery_status=$4,
+                   error_code=CASE WHEN $4='failed' THEN $5 ELSE error_code END,
+                   delivered_at=CASE WHEN $4='delivered' THEN COALESCE(delivered_at, now()) ELSE delivered_at END
+               WHERE agency_id=$1 AND location_id=$2 AND id=$3`,
+              [
+                tx.agencyId,
+                tx.locationId,
+                matchedMessage.id,
+                deliveryStatus,
+                String(rawEvent.reason || rawEvent.response || event.eventType).slice(0, 120)
+              ]
+            );
           }
+
+          const suppressionType = event.eventType === 'bounce'
+            ? 'hard_bounce'
+            : event.eventType === 'spamreport'
+              ? 'spam_report'
+              : ['unsubscribe', 'group_unsubscribe'].includes(event.eventType)
+                ? 'unsubscribe'
+                : null;
+          if (suppressionType && emailHash) {
+            await tx.query(
+              `INSERT INTO email_suppressions (
+                agency_id, location_id, email_sha256, suppression_type,
+                source_provider, source_event_id, contact_id, reason_code
+              ) VALUES ($1,$2,'email',$3,'sendgrid',$4,$5,$6)
+              ON CONFLICT (agency_id, location_id, channel, email_sha256)
+              DO UPDATE SET suppression_type=EXCLUDED.suppression_type,
+                            source_event_id=EXCLUDED.source_event_id,
+                            contact_id=COALESCE(EXCLUDED.contact_id,email_suppressions.contact_id),
+                            reason_code=EXCLUDED.reason_code`,
+              [
+                tx.agencyId,
+                tx.locationId,
+                emailHash,
+                suppressionType,
+                eventId,
+                matchedMessage.contact_id || null,
+                String(rawEvent.reason || event.eventType).slice(0, 120)
+              ]
+            );
+          }
+          return { correlated: true, duplicate: false, contactId: matchedMessage.contact_id || null };
+        });
+
+        if (!result.correlated) {
+          uncorrelated += 1;
+          continue;
+        }
+        if (result.duplicate) {
+          duplicates += 1;
+          continue;
+        }
+        processed += 1;
+        if (result.contactId && emailHash && ['spamreport', 'unsubscribe', 'group_unsubscribe'].includes(event.eventType)) {
+          await recordInboundOptOut({
+            pgPool,
+            state,
+            agencyId: event.tenantId,
+            locationId: event.locationId,
+            actorId: 'sendgrid-webhook',
+            contactId: result.contactId,
+            channel: 'email',
+            proofRef: 'sendgrid:' + event.eventType + ':' + eventId,
+            randomUUID
+          });
         }
       }
-      await saveState();
-      auditLog('webhook.sendgrid.events', null, { processed });
-      return sendJson(res, 200, { received: true, processed });
+
+      auditLog('webhook.sendgrid.events', null, { processed, duplicates, uncorrelated });
+      return sendJson(res, 200, { received: true, processed, duplicates, uncorrelated });
     }
 
     // SendGrid Inbound Parse Webhook
