@@ -215,7 +215,9 @@ test('Forms API scores quiz submissions from saved answer points on the server',
     maxScore: 5,
     passed: true,
     percentage: 100,
-    visibleFieldIds: ['q1', 'q2']
+    visibleFieldIds: ['q1', 'q2'],
+    categoryScores: [],
+    resultTier: null
   });
   assert.equal(state.records.formSubmissions[0].quizResult.score, 5);
 });
