@@ -306,7 +306,10 @@ export async function handleAi2Routes(req, res, ctx) {
     if (method === 'POST' && voiceId && action === 'activate') {
       const agent = await runInTenantTx(pgPool, tenantCtx, async tx => {
         const result = await tx.query(
-          `SELECT id, provider, model, channel, status FROM ai_voice_agents
+          `SELECT id, name, description, system_prompt, provider, model,
+                  voice_id, language, channel, status, enabled_features,
+                  handoff_policy, allowed_tools
+           FROM ai_voice_agents
            WHERE agency_id=$1 AND location_id=$2 AND id=$3 LIMIT 1`,
           [tx.agencyId, tx.locationId, voiceId]
         );
@@ -316,7 +319,19 @@ export async function handleAi2Routes(req, res, ctx) {
         sendJson(res, 404, { error: 'Voice Agent not found in this workspace.', code: 'VOICE_AGENT_NOT_FOUND' });
         return true;
       }
-      const validation = validateVoiceAgentConfig({ ...agent, name: 'voice agent', systemPrompt: 'safe', status: 'active' }, {
+      const parseValue = (value, fallback) => {
+        if (typeof value === 'string') { try { return JSON.parse(value); } catch { return fallback; } }
+        return value ?? fallback;
+      };
+      const validation = validateVoiceAgentConfig({
+        ...agent,
+        systemPrompt: agent.system_prompt,
+        voiceId: agent.voice_id,
+        enabledFeatures: parseValue(agent.enabled_features, {}),
+        handoffPolicy: parseValue(agent.handoff_policy, {}),
+        allowedTools: parseValue(agent.allowed_tools, []),
+        status: 'active'
+      }, {
         models: gatewayModels(ctx),
         toolIds: (ctx.toolRegistry?.listTools?.() || []).map(tool => tool.id),
         channelAdapters: ctx.voiceChannelAdapters || {}
@@ -324,12 +339,25 @@ export async function handleAi2Routes(req, res, ctx) {
       if (!validation.valid) {
         sendJson(res, 409, {
           error: 'Voice Agent cannot be activated until its provider and live channel are verified.',
-          code: 'VOICE_CHANNEL_NOT_CONNECTED',
+          code: validation.errors.some(error => error.code === 'VOICE_MODEL_NOT_READY')
+            ? 'VOICE_MODEL_NOT_READY'
+            : 'VOICE_CHANNEL_NOT_CONNECTED',
           details: validation.errors
         });
         return true;
       }
-      sendJson(res, 409, { error: 'No voice transport adapter is registered in this deployment.', code: 'VOICE_CHANNEL_NOT_CONNECTED' });
+      const activated = await runInTenantTx(pgPool, tenantCtx, tx => tx.query(
+        `UPDATE ai_voice_agents SET status='active', version=version+1, updated_at=now()
+         WHERE agency_id=$1 AND location_id=$2 AND id=$3
+         RETURNING id, name, provider, model, channel, status, version, updated_at`,
+        [tx.agencyId, tx.locationId, voiceId]
+      ).then(response => response.rows[0] || null));
+      if (!activated) {
+        sendJson(res, 404, { error: 'Voice Agent not found.', code: 'VOICE_AGENT_NOT_FOUND' });
+        return true;
+      }
+      auditLog?.('ai.v2.voice_agent_activated', actor, { voiceAgentId: voiceId, channel: activated.channel });
+      sendJson(res, 200, { voiceAgent: activated });
       return true;
     }
   }
