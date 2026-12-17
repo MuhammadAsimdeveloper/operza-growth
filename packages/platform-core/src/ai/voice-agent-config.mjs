@@ -1,6 +1,6 @@
 const CHANNELS = new Set(['web', 'phone', 'sip', 'whatsapp']);
 const PROVIDER_READINESS = new Set([
-  'configured', 'credential_verified', 'sandbox_verified', 'production_connected'
+  'credential_verified', 'sandbox_verified', 'production_connected'
 ]);
 
 export function validateVoiceAgentConfig(input = {}, {
