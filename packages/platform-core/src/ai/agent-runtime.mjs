@@ -5,8 +5,22 @@
  * on the saved agent are exposed to the model, and every requested call is
  * re-authorized by the server-side registry before execution.
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { sanitizeUntrustedText } from './rag.mjs';
+
+function stableJson(value) {
+  if (Array.isArray(value)) return '[' + value.map(stableJson).join(',') + ']';
+  if (value && typeof value === 'object') {
+    return '{' + Object.keys(value).sort().map((key) =>
+      JSON.stringify(key) + ':' + stableJson(value[key])
+    ).join(',') + '}';
+  }
+  return JSON.stringify(value);
+}
+
+function digestToolArgs(args) {
+  return createHash('sha256').update(stableJson(args)).digest('hex');
+}
 
 function normalizeToolCall(call) {
   const fn = call?.function || call || {};
@@ -200,12 +214,23 @@ export function createBoundedAgentRuntime({
           } else if (!allowlist.has(call.name)) {
             execRes = { ok: false, status: 'denied', code: 'TOOL_NOT_PERMITTED_FOR_AGENT', message: 'This tool is not allowlisted for the saved agent.' };
           } else {
+            const inputDigest = digestToolArgs(call.args);
+            const possibleEvidence = approvalEvidenceByTool?.[call.name];
+            const evidenceList = Array.isArray(possibleEvidence)
+              ? possibleEvidence
+              : possibleEvidence ? [possibleEvidence] : [];
+            const approvalEvidence = evidenceList.find((item) =>
+              item?.inputDigest === inputDigest &&
+              item?.toolId === call.name &&
+              item?.status === 'approved' &&
+              item?.approvedByActorId
+            ) || null;
             execRes = await toolRegistry.authorizeAndExecute({
               toolId: call.name,
               args: call.args,
               actor,
               tenantContext,
-              approvalEvidence: approvalEvidenceByTool?.[call.name] || null,
+              approvalEvidence,
               idempotencyKey: call.idempotencyKey || String(call.id || runId + ':' + stepsCount + ':' + call.name)
             });
           }
@@ -215,6 +240,7 @@ export function createBoundedAgentRuntime({
           toolCallTrace.push({
             toolId: call.name || 'unknown',
             idempotencyKey,
+            inputDigest: call.invalid ? null : digestToolArgs(call.args),
             status,
             code: execRes?.code || null,
             riskClass: execRes?.riskClass || null,
