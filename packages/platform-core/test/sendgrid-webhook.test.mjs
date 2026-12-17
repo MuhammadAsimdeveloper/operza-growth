@@ -8,6 +8,7 @@ import {
 
 const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
 const publicPem = publicKey.export({ type: 'spki', format: 'pem' });
+const publicDerBase64 = publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
 const rawBody = Buffer.from('[{"sg_event_id":"evt-1","sg_message_id":"msg-1","event":"bounce"}]', 'utf8');
 const timestamp = '1797500000';
 const signature = sign('sha256', Buffer.concat([Buffer.from(timestamp), rawBody]), privateKey).toString('base64');
@@ -19,6 +20,15 @@ test('SendGrid event webhook validates the exact timestamp and raw payload bytes
   assert.equal(verifySendGridEventSignature({
     rawBody: Buffer.from(rawBody.toString() + ' '), signature, timestamp, publicKey: publicPem
   }).valid, false);
+});
+
+test('SendGrid event webhook accepts the base64 DER SPKI public key returned by its API', () => {
+  assert.deepEqual(verifySendGridEventSignature({
+    rawBody, signature, timestamp, publicKey: publicDerBase64
+  }), { valid: true });
+  assert.equal(verifySendGridEventSignature({
+    rawBody, signature, timestamp, publicKey: 'not-a-public-key'
+  }).code, 'SENDGRID_PUBLIC_KEY_INVALID');
 });
 
 test('SendGrid event webhook fails closed when signature, timestamp, or public key is absent', () => {
