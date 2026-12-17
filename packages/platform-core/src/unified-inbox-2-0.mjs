@@ -359,6 +359,23 @@ export async function buildAiSupportSuggestion({
     knowledgeTitles: (knowledgeItems || []).slice(0, 5).map(k => k.title || k.name)
   });
 
+  if (!aiConfig?.consentGranted) {
+    return {
+      aiAvailable: false,
+      source: 'unavailable',
+      code: 'AI_PROCESSING_CONSENT_REQUIRED',
+      message: 'Confirm that this workspace is authorised to process the selected customer conversation with its configured AI provider before generating a draft.',
+      suggestionOnly: true,
+      autoSend: false,
+      requiresHumanApproval: true,
+      redactedContextPreview: null,
+      draftReply: null,
+      summary: null,
+      recommendedPriority: null,
+      recommendedCategory: null
+    };
+  }
+
   if (!aiConfig?.enabled || !aiConfig?.hasCredentials || typeof aiAdapter !== 'function') {
     return {
       aiAvailable: false,
