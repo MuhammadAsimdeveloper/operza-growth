@@ -284,7 +284,7 @@ export const api = {
       request<any>(`/api/support/v2/conversations/${id}/reply`, { method: 'POST', body: JSON.stringify(data) }),
     addNote: (id: string, body: string) =>
       request<any>(`/api/support/v2/conversations/${id}/notes`, { method: 'POST', body: JSON.stringify({ body }) }),
-    aiSuggest: (id: string, data: { messages?: any[]; contact?: any } = {}) =>
+    aiSuggest: (id: string, data: { messages?: any[]; contact?: any; aiProcessingConsent?: boolean } = {}) =>
       request<any>(`/api/support/v2/conversations/${id}/ai-suggest`, { method: 'POST', body: JSON.stringify(data) }),
     listTeams: () => request<{ teams: any[] }>('/api/support/v2/teams'),
     listSavedReplies: () => request<{ replies: any[] }>('/api/support/v2/saved-replies'),
