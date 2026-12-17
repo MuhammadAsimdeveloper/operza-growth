@@ -125,7 +125,9 @@ export async function handleFormsRoutes(req, res, ctx) {
           maxScore: evaluation.maxScore,
           passed: evaluation.passed,
           percentage: evaluation.percentage,
-          visibleFieldIds: evaluation.visibleFieldIds
+          visibleFieldIds: evaluation.visibleFieldIds,
+          categoryScores: evaluation.categoryScores,
+          resultTier: evaluation.resultTier
         }
       : null;
 
