@@ -40,7 +40,10 @@ SELECT
     'knowledgeBaseIds', '[]'::jsonb,
     'guardrails', jsonb_build_object(
       'requireApprovalForExternalActions',
-      COALESCE((guardrails ->> 'requireApprovalForExternalActions')::boolean, true)
+      CASE lower(COALESCE(guardrails ->> 'requireApprovalForExternalActions', 'true'))
+        WHEN 'false' THEN false
+        ELSE true
+      END
     ),
     'status', status
   )
