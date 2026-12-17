@@ -8411,6 +8411,22 @@ const server = createServer(async (req, res) => {
       state.records.integrations = state.records.integrations || {};
       if (!state.records.integrations[agency.id]) {
         state.records.integrations[agency.id] = getDefaultIntegrations();
+      } else {
+        const defaults = getDefaultIntegrations();
+        const existing = state.records.integrations[agency.id];
+        const merged = defaults.map(def => {
+          const item = existing.find(current => current.id === def.id);
+          if (!item) return def;
+          if (item.status === 'connected' && !item.verifiedAt) {
+            return { ...def, ...item, connected: false, status: 'unconfigured', accountName: '' };
+          }
+          return { ...def, ...item };
+        });
+        const knownIds = new Set(defaults.map(def => def.id));
+        state.records.integrations[agency.id] = [
+          ...merged,
+          ...existing.filter(item => !knownIds.has(item.id))
+        ];
       }
       const list = state.records.integrations[agency.id];
       const target = list.find(i => i.id === integrationId);
@@ -8560,7 +8576,8 @@ const server = createServer(async (req, res) => {
         twilio: 'sms.twilio',
         sendgrid: 'email.sendgrid',
         resend: 'email.resend',
-        whatsapp: 'whatsapp.meta_cloud'
+        whatsapp: 'whatsapp.meta_cloud',
+        meta_social: 'social.meta'
       };
 
       const providerKey = adapterMap[integrationId];
