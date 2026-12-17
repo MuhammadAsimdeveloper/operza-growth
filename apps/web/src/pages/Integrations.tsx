@@ -2090,7 +2090,7 @@ export default function Integrations() {
                     placeholder="Numeric Instagram Business ID"
                   />
                 </label>
-                <p className="hint">Use a Page access token with the required Page publishing permissions. Instagram publishing additionally requires a connected Instagram Business account and an HTTPS public image URL. The raw token is sent only to the server-side vault and is not returned to this screen.</p>
+                <p className="hint">Use a Page access token for a Page where the granting user can create content. Facebook publishing requires pages_manage_posts, pages_read_engagement and pages_show_list. Instagram publishing also requires a connected Instagram Business account, instagram_basic and instagram_content_publish, plus a publicly reachable HTTPS image URL. Meta may require App Review / Advanced Access before customer workspaces can use these permissions. The raw token is sent only to the server-side vault and is not returned to this screen.</p>
                 {metaSocialError && <div className="callout callout--danger" role="alert">{metaSocialError}</div>}
               </div>
             )}
