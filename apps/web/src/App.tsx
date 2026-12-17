@@ -41,6 +41,7 @@ const Snapshots = lazy(() => import('./pages/Snapshots'));
 const Snippets = lazy(() => import('./pages/Snippets'));
 const SubAccounts = lazy(() => import('./pages/SubAccounts'));
 const Calendars = lazy(() => import('./pages/Calendars'));
+const Events = lazy(() => import('./pages/Events'));
 const Contacts = lazy(() => import('./pages/Contacts'));
 const ContactDetail = lazy(() => import('./pages/ContactDetail'));
 const Tasks = lazy(() => import('./pages/Tasks'));
@@ -172,6 +173,7 @@ export default function App() {
           <Route path="phone" element={<PhoneSystem />} />
           <Route path="snippets" element={<Snippets />} />
           <Route path="calendars" element={<Calendars />} />
+          <Route path="events" element={<Events />} />
           <Route path="contacts" element={<Contacts />} />
           <Route path="contacts/:id" element={<ContactDetail />} />
           <Route path="tasks" element={<Tasks />} />
