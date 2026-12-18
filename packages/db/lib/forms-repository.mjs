@@ -178,10 +178,19 @@ export function createFormsRepository() {
       const existing = await this.getForm(tx, { agencyId: scope.agencyId, locationId: scope.locationId, id });
       if (!existing) return null;
 
-      const published = patch.published !== undefined ? Boolean(patch.published) : existing.published;
-      const status = patch.status && VALID_STATUSES.has(patch.status)
+      const requestedStatus = patch.status && VALID_STATUSES.has(patch.status)
         ? patch.status
-        : (patch.published !== undefined ? (published ? 'published' : 'draft') : existing.status);
+        : null;
+      const published = patch.published !== undefined
+        ? Boolean(patch.published)
+        : requestedStatus
+          ? requestedStatus === 'published'
+          : existing.published;
+      const status = requestedStatus || (
+        patch.published !== undefined
+          ? (published ? 'published' : 'draft')
+          : existing.status
+      );
 
       const res = await tx.query(
         `UPDATE forms
