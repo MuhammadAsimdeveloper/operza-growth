@@ -25,7 +25,7 @@ test('Forms repository persists and maps quiz kind on create and update', async 
     locationId: 'location-1',
     async query(sql, values) {
       calls.push({ sql, values });
-      if (sql.includes('INSERT INTO forms')) return { rows: [row], rowCount: 1 };
+      if (sql.includes('INSERT INTO forms (')) return { rows: [row], rowCount: 1 };
       if (sql.includes('SELECT * FROM forms')) return { rows: [row], rowCount: 1 };
       if (sql.includes('UPDATE forms')) return { rows: [{ ...row, kind: values[4] }], rowCount: 1 };
       if (sql.includes('DELETE FROM forms_public_index')) return { rows: [], rowCount: 1 };
@@ -42,7 +42,7 @@ test('Forms repository persists and maps quiz kind on create and update', async 
     completion: { showScore: true, passingScore: 4 }
   });
   assert.equal(created.kind, 'quiz');
-  const insert = calls.find((call) => call.sql.includes('INSERT INTO forms'));
+  const insert = calls.find((call) => call.sql.includes('INSERT INTO forms ('));
   assert.match(insert.sql, /name, kind, description/);
   assert.equal(insert.values[4], 'quiz');
 
@@ -74,7 +74,7 @@ test('published forms synchronise an explicit or UUID-fallback public slug trans
     locationId: 'location-1',
     async query(sql, values = []) {
       calls.push({ sql, values });
-      if (sql.includes('INSERT INTO forms')) return { rows: [publishedRow], rowCount: 1 };
+      if (sql.includes('INSERT INTO forms (')) return { rows: [publishedRow], rowCount: 1 };
       if (sql.includes('DELETE FROM forms_public_index')) return { rows: [], rowCount: 0 };
       if (sql.includes('INSERT INTO forms_public_index')) return { rows: [{ slug: values[0] }], rowCount: 1 };
       throw new Error('Unexpected query: ' + sql);
@@ -117,7 +117,7 @@ test('published forms without a custom slug are indexed by their stable form UUI
     locationId: 'location-1',
     async query(sql, values = []) {
       calls.push({ sql, values });
-      if (sql.includes('INSERT INTO forms')) return { rows: [row], rowCount: 1 };
+      if (sql.includes('INSERT INTO forms (')) return { rows: [row], rowCount: 1 };
       if (sql.includes('DELETE FROM forms_public_index')) return { rows: [], rowCount: 0 };
       if (sql.includes('INSERT INTO forms_public_index')) return { rows: [{ slug: values[0] }], rowCount: 1 };
       throw new Error('Unexpected query: ' + sql);
@@ -145,7 +145,7 @@ test('public form slug collisions fail instead of transferring a slug across ten
     agencyId: 'agency-1',
     locationId: 'location-1',
     async query(sql) {
-      if (sql.includes('INSERT INTO forms')) return { rows: [row], rowCount: 1 };
+      if (sql.includes('INSERT INTO forms (')) return { rows: [row], rowCount: 1 };
       if (sql.includes('DELETE FROM forms_public_index')) return { rows: [], rowCount: 0 };
       if (sql.includes('INSERT INTO forms_public_index')) return { rows: [], rowCount: 0 };
       throw new Error('Unexpected query: ' + sql);
