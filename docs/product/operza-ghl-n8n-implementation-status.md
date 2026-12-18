@@ -37,7 +37,7 @@ A post is marked published only after a real Meta provider post ID is returned. 
 Migrations added in this branch:
 - `064_media_object_storage.sql`: tenant-scoped media metadata and a public UUID lookup index with RLS.
 - `065_event_registration_cancellation_tokens.sql`: hashed one-time cancellation tokens for public event registration.
-- `066_forms_public_slug_index.sql`: minimal public form slug-to-tenant mapping, RLS-protected writes and transactionally maintained publish/unpublish/slug changes.
+- `066_forms_public_slug_index.sql`: minimal public form slug-to-tenant mapping, RLS-protected writes, fail-closed invalid/duplicate slug preflight, and transactionally maintained publish/unpublish/slug changes.
 
 Regression coverage added or extended includes provider-gateway readiness, Agent Studio route wiring, quiz scoring, event cancellation, agency onboarding permissions, Analytics 2.0 permissions, Meta publishing, SendGrid webhook signature/key formats and normalization, tenant email suppression and S3-compatible storage. The CI regression step includes the new tests and the migration chain was extended through 066.
 
