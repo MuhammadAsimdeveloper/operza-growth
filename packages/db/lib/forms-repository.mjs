@@ -155,8 +155,8 @@ export function createFormsRepository() {
     },
 
     async getPublicSlugScope(pool, slugInput) {
-      const slug = normalisePublicSlug(slugInput);
-      if (!pool || typeof pool.query !== 'function' || !slug) return null;
+      const slug = String(slugInput || '').trim().toLowerCase();
+      if (!pool || typeof pool.query !== 'function' || !/^[a-z0-9][a-z0-9-]{0,79}$/.test(slug)) return null;
       const result = await pool.query(
         `SELECT slug, agency_id, location_id, form_id
          FROM forms_public_index
