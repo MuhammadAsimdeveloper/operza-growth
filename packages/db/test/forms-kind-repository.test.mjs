@@ -225,7 +225,7 @@ test('form publish, slug change and unpublish synchronise the public index in th
     id: current.id,
     patch: { publicSlug: 'new-form', published: true }
   });
-  assert.equal(published.status, 'draft'); // status remains the existing status unless explicitly changed
+  assert.equal(published.status, 'published');
   assert.equal(published.published, true);
   assert.ok(calls.some((call) => call.sql.includes('INSERT INTO forms_public_index') && call.values[0] === 'new-form'));
 
