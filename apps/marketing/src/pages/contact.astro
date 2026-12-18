@@ -7,6 +7,40 @@ import MarketingLayout from '../layouts/MarketingLayout.astro';
   description="Contact the Operza Growth engineering and agency onboarding team."
   canonicalPath="/contact"
 >
-  <h1>Contact Operza Growth</h1>
-  <p>Reach out for agency onboarding, security documentation, or deployment architecture questions.</p>
+  <section class="intro" aria-labelledby="contact-title">
+    <p class="eyebrow">CONTACT &amp; ONBOARDING</p>
+    <h1 id="contact-title">Contact Operza Growth</h1>
+    <p class="lede">Reach out for agency onboarding, security documentation, or deployment architecture questions.</p>
+  </section>
+
+  <section class="grid" aria-label="Contact channels">
+    <article class="card">
+      <h2>Engineering &amp; Repository</h2>
+      <p>Report bugs, inspect architecture docs, or review release readiness directly in the repository.</p>
+      <a href="https://github.com/MuhammadAsimdeveloper/operza-growth/issues" rel="noopener noreferrer">Open GitHub Issues →</a>
+    </article>
+
+    <article class="card">
+      <h2>Platform &amp; Plans</h2>
+      <p>Review available workspace capabilities, integrations, and current beta entitlement status.</p>
+      <div class="links">
+        <a href="/features">Explore features →</a>
+        <a href="/pricing">View beta plan status →</a>
+      </div>
+    </article>
+  </section>
 </MarketingLayout>
+
+<style>
+  .intro { max-width: 760px; padding: clamp(2.5rem, 7vw, 5rem) 0 2rem; }
+  .eyebrow { margin: 0 0 0.8rem; color: #4f46e5; font-size: 0.75rem; font-weight: 750; letter-spacing: 0.12em; }
+  h1 { margin: 0 0 1rem; font-size: clamp(2.3rem, 5vw, 4rem); line-height: 1.08; letter-spacing: -0.045em; }
+  .lede { max-width: 650px; margin: 0; color: #475569; font-size: 1.1rem; }
+  .grid { display: grid; gap: 1.25rem; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); max-width: 860px; margin-bottom: 3rem; }
+  .card { padding: 1.5rem; border: 1px solid #e2e8f0; border-radius: 1rem; background: #fff; }
+  .card h2 { margin: 0 0 0.6rem; font-size: 1.2rem; }
+  .card p { margin: 0 0 1rem; color: #475569; line-height: 1.55; }
+  .links { display: flex; flex-wrap: wrap; gap: 1rem; }
+  a { color: #4f46e5; font-weight: 600; text-decoration: none; }
+  a:hover { text-decoration: underline; }
+</style>

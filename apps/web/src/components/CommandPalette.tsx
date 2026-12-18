@@ -128,7 +128,7 @@ export function CommandPalette() {
       title: 'Invoicing & Commerce',
       description: 'Recurring retainers, checkout links, and cash receipts',
       icon: 'wallet',
-      run: () => navigate('/invoices'),
+      run: () => navigate('/payments'),
     },
     {
       id: 'nav-apps',
@@ -138,7 +138,6 @@ export function CommandPalette() {
       icon: 'grid',
       run: () => navigate('/apps'),
     },
-    {
     {
       id: 'nav-settings',
       category: 'Navigation',

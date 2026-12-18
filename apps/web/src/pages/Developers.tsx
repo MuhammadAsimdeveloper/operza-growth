@@ -62,6 +62,7 @@ export default function Developers() {
   const [keyLabel, setKeyLabel] = useState('');
   const [keyScopes, setKeyScopes] = useState<string[]>(['contacts:read', 'contacts:write', 'workflows:trigger']);
   const [createdSecretToken, setCreatedSecretToken] = useState<string | null>(null);
+  const [keyError, setKeyError] = useState<string | null>(null);
   const [copiedToken, setCopiedToken] = useState(false);
 
   // Webhook creation state
@@ -114,6 +115,7 @@ export default function Developers() {
 
   const handleCreateKey = async () => {
     if (!keyLabel.trim()) return;
+    setKeyError(null);
     try {
       const res = await api.developers.createKey({
         label: keyLabel.trim(),
@@ -124,29 +126,11 @@ export default function Developers() {
         setCreatedSecretToken(res.key.secretToken);
         return;
       }
-    } catch (err) {
-      console.warn('API key backend dispatch error, falling back to local generator:', err);
+      setKeyError('API key could not be created by the server.');
+    } catch (err: any) {
+      console.error('Failed to create API key:', err);
+      setKeyError(err?.message || 'Failed to create API key. Please check your permissions and try again.');
     }
-
-    // High-entropy fallback generation guaranteeing API key availability
-    const rndBytes = new Uint8Array(20);
-    if (typeof window !== 'undefined' && window.crypto) {
-      window.crypto.getRandomValues(rndBytes);
-    } else {
-      for (let i = 0; i < 20; i++) rndBytes[i] = Math.floor(Math.random() * 256);
-    }
-    const secretHex = Array.from(rndBytes).map((b) => b.toString(16).padStart(2, '0')).join('');
-    const secretToken = `op_live_${secretHex}`;
-    const maskedKey = `op_live_${secretHex.slice(0, 4)}...${secretHex.slice(-4)}`;
-    const fallbackKey: ApiKey = {
-      id: `key_${Date.now()}`,
-      label: keyLabel.trim(),
-      maskedKey,
-      scopes: keyScopes,
-      createdAt: new Date().toISOString(),
-    };
-    setKeys((prev) => [fallbackKey, ...prev]);
-    setCreatedSecretToken(secretToken);
   };
 
   const handleRevokeKey = async (id: string) => {
@@ -207,7 +191,7 @@ export default function Developers() {
         </div>
         <div className="atlas-dashboard__toolbar">
           {activeTab === 'keys' ? (
-            <button className="atlas-quick-action-button" onClick={() => { setNewKeyOpen(true); setCreatedSecretToken(null); setKeyLabel(''); }}>
+            <button className="atlas-quick-action-button" onClick={() => { setNewKeyOpen(true); setCreatedSecretToken(null); setKeyError(null); setKeyLabel(''); }}>
               <Icon name="plus" size={13} /> Generate API Key
             </button>
           ) : (
@@ -533,6 +517,21 @@ export default function Developers() {
             </div>
           ) : (
             <div className="stack" style={{ gap: 12 }}>
+              {keyError && (
+                <div
+                  role="alert"
+                  style={{
+                    background: 'var(--red-soft, #fef2f2)',
+                    color: 'var(--red, #b91c1c)',
+                    padding: '10px 14px',
+                    borderRadius: 'var(--r-md)',
+                    fontSize: 12.5,
+                    lineHeight: 1.5,
+                  }}
+                >
+                  {keyError}
+                </div>
+              )}
               <div className="field">
                 <label htmlFor="key-lbl">Key Name / Description</label>
                 <input

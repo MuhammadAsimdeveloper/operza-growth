@@ -1,6 +1,8 @@
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import { Icon } from '../components/Icon';
+import { api } from '../lib/api';
 import {
   useConversations,
   useDashboardStats,
@@ -31,11 +33,17 @@ export default function Dashboard() {
   const convsQuery = useConversations();
   const workflowsQuery = useWorkflows();
   const runsQuery = useWorkflowRuns();
+  const integrationsQuery = useQuery({
+    queryKey: ['workspace', 'integrations'],
+    queryFn: () => api.integrations.list(),
+    staleTime: 60_000,
+  });
 
   const opportunities = oppsQuery.data?.data ?? [];
   const conversations = convsQuery.data?.data ?? convsQuery.data?.conversations ?? [];
   const workflows = workflowsQuery.data?.data ?? [];
   const workflowRuns = runsQuery.data?.runs ?? [];
+  const integrations = integrationsQuery.data?.integrations ?? [];
   const pendingApprovals = runsQuery.isError
     ? null
     : workflowRuns.filter((run: any) => run?.status === 'waiting_approval').length;
@@ -48,7 +56,7 @@ export default function Dashboard() {
       conversations,
       workflows,
       workflowRuns,
-      integrations: [],
+      integrations,
       pendingApprovals,
       now: Date.now()
     });
@@ -59,6 +67,7 @@ export default function Dashboard() {
     conversations,
     workflows,
     workflowRuns,
+    integrations,
     pendingApprovals
   ]);
 

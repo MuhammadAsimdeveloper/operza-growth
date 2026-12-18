@@ -12,6 +12,7 @@ export default function AuditLog() {
   const [entity, setEntity] = useState('all');
   const [actor, setActor] = useState('all');
   const [confirmClear, setConfirmClear] = useState(false);
+  const [clearError, setClearError] = useState<string | null>(null);
   const [liveLogs, setLiveLogs] = useState<any[]>([]);
 
   useEffect(() => {
@@ -246,14 +247,16 @@ export default function AuditLog() {
                 className="btn btn--primary"
                 style={{ background: 'var(--red)', borderColor: 'var(--red)' }}
                 onClick={async () => {
+                  setClearError(null);
                   try {
                     await api.audit.clear();
-                  } catch (err) {
+                    setLiveLogs([]);
+                    dispatch({ type: 'audit/clear' });
+                    setConfirmClear(false);
+                  } catch (err: any) {
                     console.error('Failed to clear audit log on server:', err);
+                    setClearError(err?.message || 'Failed to clear audit log on the server.');
                   }
-                  setLiveLogs([]);
-                  dispatch({ type: 'audit/clear' });
-                  setConfirmClear(false);
                 }}
               >
                 Clear log
@@ -264,6 +267,11 @@ export default function AuditLog() {
           <p style={{ fontSize: 13, lineHeight: 1.6 }}>
             This removes all {num(state.auditLog.length)} recorded events. New changes will still be logged afterwards.
           </p>
+          {clearError && (
+            <p role="alert" style={{ color: 'var(--red, #b91c1c)', fontSize: 12.5, marginTop: 8 }}>
+              {clearError}
+            </p>
+          )}
         </Modal>
       )}
     </main>

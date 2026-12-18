@@ -51,7 +51,7 @@ Operza is an all-in-one platform replacing disjointed tools (like HubSpot, GoHig
 5. COMMERCE, PAYMENTS & REVENUE:
 - Store & Products (/store, /products): Digital, physical, and service product catalog.
 - Payments (/payments): Stripe transaction ledger, payouts, and card management.
-- Invoices & Billing (/invoices): Branded recurring and one-off PDF invoices.
+- Invoices & Billing (/payments): Branded recurring and one-off PDF invoices.
 - Subscriptions (/subscriptions): Recurring MRR contracts and customer tier management.
 - Payment Links (/payment-links): Instant shareable checkout URLs.
 - Contracts & Documents (/documents): E-signable proposals, contracts, and master service agreements with audit signatures.
@@ -59,7 +59,6 @@ Operza is an all-in-one platform replacing disjointed tools (like HubSpot, GoHig
 - Affiliates (/affiliates): Referral partner tracking, commission rules, and payouts.
 
 6. CLIENT EXPERIENCE & EDUCATION:
-- Operza Cloud Academy (/certification, /verify-cert): AWS-grade educational portal offering courses, progress tracking, and verifiable certificates.
 - Client Portal (/portal): Secure client area for reviewing invoices, tasks, tickets, and contracts.
 - Memberships & Courses (/memberships): Video and lesson course LMS platform with gated access.
 - Reputation & Reviews (/reputation): Automated review generation via SMS/email and review monitoring for Google and Trustpilot.
