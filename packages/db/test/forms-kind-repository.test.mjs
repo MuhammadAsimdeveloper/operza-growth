@@ -173,7 +173,9 @@ test('public form scope resolves only a slug-to-tenant mapping and normalises ca
       };
     }
   };
-  const scope = await createFormsRepository().getPublicSlugScope(pool, 'AI-BASICS');
+  const formsRepo = createFormsRepository();
+  const scope = await formsRepo.getPublicSlugScope(pool, 'AI-BASICS');
+  assert.equal(await formsRepo.getPublicSlugScope(pool, '../outside'), null);
   assert.deepEqual(queryValues, ['ai-basics']);
   assert.deepEqual(scope, {
     slug: 'ai-basics',
