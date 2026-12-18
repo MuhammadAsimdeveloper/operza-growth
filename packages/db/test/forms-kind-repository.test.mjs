@@ -182,3 +182,59 @@ test('public form scope resolves only a slug-to-tenant mapping and normalises ca
     formId: '66666666-6666-4666-8666-666666666666'
   });
 });
+
+test('form publish, slug change and unpublish synchronise the public index in the same transaction', async () => {
+  let current = {
+    id: '88888888-8888-4888-8888-888888888888',
+    agency_id: 'agency-1',
+    location_id: 'location-1',
+    name: 'Marketing Form',
+    kind: 'form',
+    description: '',
+    public_slug: 'old-form',
+    status: 'draft',
+    published: false,
+    fields: [],
+    completion: {},
+    submissions_count: 0
+  };
+  const calls = [];
+  const tx = {
+    agencyId: 'agency-1',
+    locationId: 'location-1',
+    async query(sql, values = []) {
+      calls.push({ sql, values });
+      if (sql.includes('SELECT * FROM forms')) return { rows: [{ ...current }], rowCount: 1 };
+      if (sql.includes('UPDATE forms')) {
+        current = {
+          ...current,
+          public_slug: values[6],
+          status: values[7],
+          published: values[8]
+        };
+        return { rows: [{ ...current }], rowCount: 1 };
+      }
+      if (sql.includes('DELETE FROM forms_public_index')) return { rows: [], rowCount: 1 };
+      if (sql.includes('INSERT INTO forms_public_index')) return { rows: [{ slug: values[0] }], rowCount: 1 };
+      throw new Error('Unexpected query: ' + sql);
+    }
+  };
+  const repo = createFormsRepository();
+
+  const published = await repo.updateForm(tx, {
+    id: current.id,
+    patch: { publicSlug: 'new-form', published: true }
+  });
+  assert.equal(published.status, 'draft'); // status remains the existing status unless explicitly changed
+  assert.equal(published.published, true);
+  assert.ok(calls.some((call) => call.sql.includes('INSERT INTO forms_public_index') && call.values[0] === 'new-form'));
+
+  calls.length = 0;
+  const unpublished = await repo.updateForm(tx, {
+    id: current.id,
+    patch: { published: false }
+  });
+  assert.equal(unpublished.published, false);
+  assert.equal(calls.some((call) => call.sql.includes('DELETE FROM forms_public_index')), true);
+  assert.equal(calls.some((call) => call.sql.includes('INSERT INTO forms_public_index')), false);
+});
