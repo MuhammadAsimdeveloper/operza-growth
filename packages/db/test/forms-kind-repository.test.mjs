@@ -238,3 +238,44 @@ test('form publish, slug change and unpublish synchronise the public index in th
   assert.equal(calls.some((call) => call.sql.includes('DELETE FROM forms_public_index')), true);
   assert.equal(calls.some((call) => call.sql.includes('INSERT INTO forms_public_index')), false);
 });
+
+test('setting form status to published also enables and indexes publication', async () => {
+  let current = {
+    id: '99999999-9999-4999-8999-999999999999',
+    agency_id: 'agency-1',
+    location_id: 'location-1',
+    name: 'Status only form',
+    kind: 'form',
+    description: '',
+    public_slug: 'status-only',
+    status: 'draft',
+    published: false,
+    fields: [],
+    completion: {},
+    submissions_count: 0
+  };
+  const calls = [];
+  const tx = {
+    agencyId: 'agency-1',
+    locationId: 'location-1',
+    async query(sql, values = []) {
+      calls.push({ sql, values });
+      if (sql.includes('SELECT * FROM forms')) return { rows: [{ ...current }], rowCount: 1 };
+      if (sql.includes('UPDATE forms')) {
+        current = { ...current, status: values[7], published: values[8], public_slug: values[6] };
+        return { rows: [{ ...current }], rowCount: 1 };
+      }
+      if (sql.includes('DELETE FROM forms_public_index')) return { rows: [], rowCount: 0 };
+      if (sql.includes('INSERT INTO forms_public_index')) return { rows: [{ slug: values[0] }], rowCount: 1 };
+      throw new Error('Unexpected query: ' + sql);
+    }
+  };
+
+  const updated = await createFormsRepository().updateForm(tx, {
+    id: current.id,
+    patch: { status: 'published' }
+  });
+  assert.equal(updated.status, 'published');
+  assert.equal(updated.published, true);
+  assert.ok(calls.some((call) => call.sql.includes('INSERT INTO forms_public_index')));
+});
