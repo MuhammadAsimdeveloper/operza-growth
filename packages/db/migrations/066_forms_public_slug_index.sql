@@ -13,15 +13,30 @@ CREATE TABLE IF NOT EXISTS forms_public_index (
     REFERENCES forms(agency_id, location_id, id) ON DELETE CASCADE
 );
 
--- Backfill existing published forms deterministically. If legacy data contains
--- duplicate public slugs, one mapping is retained and new conflicting writes fail.
+-- Public slugs must be globally unique because the public route has no
+-- tenant selector. Fail the migration instead of silently binding a duplicate
+-- URL to an arbitrary workspace.
+DO $
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM forms
+    WHERE status = 'published' AND published = true
+    GROUP BY COALESCE(NULLIF(lower(trim(public_slug)), ''), id::text)
+    HAVING count(*) > 1
+  ) THEN
+    RAISE EXCEPTION 'Duplicate published form public slugs exist. Resolve them before applying migration 066.';
+  END IF;
+END $;
+
+-- Backfill existing published forms. Forms without a custom public slug use
+-- their stable UUID, matching the existing public link fallback.
 INSERT INTO forms_public_index (slug, agency_id, location_id, form_id)
 SELECT COALESCE(NULLIF(lower(trim(public_slug)), ''), id::text), agency_id, location_id, id
 FROM forms
 WHERE status = 'published'
   AND published = true
-  AND COALESCE(NULLIF(lower(trim(public_slug)), ''), id::text) ~ '^[a-z0-9][a-z0-9-]{0,79}ORDER BY created_at ASC, id ASC
-ON CONFLICT (slug) DO NOTHING;
+  AND COALESCE(NULLIF(lower(trim(public_slug)), ''), id::text) ~ '^[a-z0-9][a-z0-9-]{0,79}ORDER BY created_at ASC, id ASC;
 
 CREATE INDEX IF NOT EXISTS forms_public_index_tenant_idx
   ON forms_public_index (agency_id, location_id, form_id);
