@@ -1,6 +1,6 @@
 # Operza GHL + n8n Implementation Status
 
-**Status date:** 17 December 2026  
+**Status date:** 18 December 2026  
 **Branch:** `feat/ghl-course-feature-parity`  
 **Pull request:** [#3](https://github.com/MuhammadAsimdeveloper/operza-growth/pull/3) — draft, not merged  
 **Implementation rule:** incremental work on the existing Operza application; no rewrite and no changes to `main`.
@@ -14,7 +14,7 @@ This document supersedes the earlier “not complete” list where the work has 
 | AI Agent Studio | Existing Studio now uses the bounded runtime for saved agent runs; tenant-scoped persistence, tool allowlists, version history, import/export validation, run traces, approval evidence and agency AI budget/usage governance are retained. Agent create/import/update/run now share the executable provider gateway, including the embedded local model. | Live provider credentials, PostgreSQL/RLS verification, runtime integration suite and browser acceptance. |
 | Voice Agents + Conversation AI | Voice-agent draft configuration and validation, text-model selection and text simulation are available. Activation is explicitly gated on an audio-capable model and a real channel adapter. Conversation AI produces consent-gated, redacted, human-review drafts and never auto-sends. | No production speech-to-text/text-to-speech, Realtime/WebRTC, SIP/PSTN or verified telephony transport is connected. Richer multi-agent routing and automation handoff still need live transport and acceptance. |
 | Content AI + builders | Existing Sites Hub and Workflows screens invoke provider-backed AI draft endpoints. Site drafts are schema-validated and editable; workflow packages are validated and returned as drafts. The provider gateway is passed into the workflow route. Neither endpoint publishes, enrolls contacts or executes generated workflows. | Production model credentials and browser acceptance. Generated drafts still require a user to review, edit and publish/activate them. |
-| Forms + Events | Quiz authoring now exposes score categories, per-question category assignment, non-overlapping percentage result tiers and live category/result preview. Server-side scoring remains authoritative. Events retain tenant-scoped events/ticket types, public registration, idempotency, capacity checks, attendee management and check-in. A one-time cancellation token is shown once; only its hash is stored, and cancellation is tenant/event scoped. | Paid-ticket checkout and refund processing remain disabled until an approved payment provider and compliance review exist. Pending-payment reservations are not paid tickets. Run PostgreSQL migration and event lifecycle tests. |
+| Forms + Events | Quiz authoring now exposes score categories, per-question category assignment, non-overlapping percentage result tiers and live category/result preview. Server-side scoring remains authoritative. Events retain tenant-scoped events/ticket types, public registration, idempotency, capacity checks, attendee management and check-in. A one-time cancellation token is shown once; only its hash is stored, and cancellation is tenant/event scoped. Public Forms and Quizzes now resolve published slugs through a minimal PostgreSQL index, then load form configuration inside the owning tenant's RLS transaction; JSON-state lookup remains for local development. | Paid-ticket checkout and refund processing remain disabled until an approved payment provider and compliance review exist. Pending-payment reservations are not paid tickets. Run PostgreSQL migration and event lifecycle tests. |
 | Marketing + media | Meta Graph adapter verifies a Facebook Page, optionally verifies its linked Instagram Business account, publishes Facebook Page feed posts and Instagram image posts, and records provider receipts. Social Planner can configure image/link data; unsupported networks remain draft-only. SendGrid signed webhooks now accept PEM and base64 DER/SPKI keys, correlate to tenant messages, record delivery events and create hard-bounce, spam-report and unsubscribe suppressions. Trusted workflow email dispatch checks tenant-scoped hashed suppressions. Email-domain authentication checks live TXT/CNAME records. S3-compatible storage now covers upload, tenant-prefixed keys, PostgreSQL RLS metadata, public UUID lookup, cross-instance file reads, listing and deletion. | Meta setup currently uses a securely stored Page token rather than a full OAuth consent flow. Instagram needs a public HTTPS image. Social scheduling/queueing, additional networks, provider metrics sync and Resend delivery webhooks remain. Set SendGrid webhook verification public key and configure DNS records. Production media needs object-storage credentials, PostgreSQL migrations and malware scanner policy. |
 | Agency operations + reporting | Existing resumable onboarding, permissions and monthly AI governance foundations were retained. Onboarding checklist supports navigation, manual security review, dismiss/reopen and server-authorised updates. Analytics 2.0 now enforces report-read/manage/export scopes. BI builder can save validated workspace reports and export redacted CSV. | Scheduled-report/alert delivery UI and execution/recipient delivery remain. Plan entitlement reconciliation and production PostgreSQL/browser acceptance remain. |
 
@@ -37,8 +37,9 @@ A post is marked published only after a real Meta provider post ID is returned. 
 Migrations added in this branch:
 - `064_media_object_storage.sql`: tenant-scoped media metadata and a public UUID lookup index with RLS.
 - `065_event_registration_cancellation_tokens.sql`: hashed one-time cancellation tokens for public event registration.
+- `066_forms_public_slug_index.sql`: minimal public form slug-to-tenant mapping, RLS-protected writes and transactionally maintained publish/unpublish/slug changes.
 
-Regression coverage added or extended includes provider-gateway readiness, Agent Studio route wiring, quiz scoring, event cancellation, agency onboarding permissions, Analytics 2.0 permissions, Meta publishing, SendGrid webhook signature/key formats and normalization, tenant email suppression and S3-compatible storage. The CI regression step includes the new tests and the migration chain was extended through 065.
+Regression coverage added or extended includes provider-gateway readiness, Agent Studio route wiring, quiz scoring, event cancellation, agency onboarding permissions, Analytics 2.0 permissions, Meta publishing, SendGrid webhook signature/key formats and normalization, tenant email suppression and S3-compatible storage. The CI regression step includes the new tests and the migration chain was extended through 066.
 
 ## Research evidence boundary
 
@@ -56,7 +57,7 @@ Consequently:
 
 ## Deployment configuration still required
 
-- AI provider credentials and a durable PostgreSQL database with migrations through 065.
+- AI provider credentials and a durable PostgreSQL database with migrations through 066.
 - Meta Page access token with required Page publishing permissions; optional linked Instagram Business account and Instagram publishing permissions.
 - SendGrid signed Event Webhook public verification key plus endpoint registration at the provider.
 - DNS TXT/CNAME records published at the customer DNS host and then verified from Operza.
