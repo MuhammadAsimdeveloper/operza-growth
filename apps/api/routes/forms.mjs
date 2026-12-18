@@ -26,6 +26,30 @@ function stripTenantFields(body) {
   return rest;
 }
 
+async function resolvePublishedForm({ slug, pgPool, state }) {
+  if (pgPool) {
+    const scope = await formsRepo.getPublicSlugScope(pgPool, slug);
+    if (!scope) return null;
+    const form = await runInTenantTx(pgPool, {
+      agencyId: scope.agencyId,
+      locationId: scope.locationId,
+      actorId: 'public-form-lookup'
+    }, tx => formsRepo.getForm(tx, {
+      agencyId: scope.agencyId,
+      locationId: scope.locationId,
+      id: scope.formId
+    }));
+    return form && form.status === 'published' && form.published ? form : null;
+  }
+
+  const normalized = String(slug || '').trim().toLowerCase();
+  return (state.records?.forms || []).find(form =>
+    (String(form.publicSlug || form.slug || '').toLowerCase() === normalized ||
+      String(form.id || '').toLowerCase() === normalized) &&
+    (form.status === 'published' || form.published === true)
+  ) || null;
+}
+
 function validateSubmissionFields(form, answers) {
   if (!answers || typeof answers !== 'object' || Array.isArray(answers)) {
     return 'answers must be an object';
@@ -72,10 +96,7 @@ export async function handleFormsRoutes(req, res, ctx) {
   // ── 1. Public Form Lookup ─────────────────────────────────────────────────
   if (method === 'GET' && pathname.startsWith('/api/forms/public/')) {
     const slug = pathname.replace('/api/forms/public/', '').trim();
-    const form = (state.records?.forms || []).find(
-      f => (f.publicSlug === slug || f.slug === slug || f.id === slug) &&
-           (f.status === 'published' || f.published === true)
-    );
+    const form = await resolvePublishedForm({ slug, pgPool, state });
     if (!form) {
       sendJson(res, 404, { error: 'Form not found or unpublished' });
       return true;
@@ -94,10 +115,7 @@ export async function handleFormsRoutes(req, res, ctx) {
   // ── 2. Public Form Submission Ingress ─────────────────────────────────────
   if (method === 'POST' && pathname.startsWith('/api/forms/submit/')) {
     const slug = pathname.replace('/api/forms/submit/', '').trim();
-    const form = (state.records?.forms || []).find(
-      f => (f.publicSlug === slug || f.slug === slug || f.id === slug) &&
-           (f.status === 'published' || f.published === true)
-    );
+    const form = await resolvePublishedForm({ slug, pgPool, state });
     if (!form) {
       sendJson(res, 404, { error: 'Form not found or unpublished' });
       return true;
