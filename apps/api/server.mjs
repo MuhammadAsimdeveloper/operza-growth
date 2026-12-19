@@ -1443,6 +1443,7 @@ async function getActor(req) {
       activeLocation,
       csrfHash: null,
       isBearer: true,
+      isApiKey: true,
       apiKey,
       scopes: apiKey.scopes || []
     };
