@@ -40,6 +40,7 @@ test('isPrivateIpAddress: identifies and blocks RFC 1918, loopbacks, link-local,
   assert.equal(isPrivateIpAddress('192.88.99.1'), true);
   assert.equal(isPrivateIpAddress('198.18.0.1'), true);
   assert.equal(isPrivateIpAddress('198.19.255.254'), true);
+  assert.equal(isPrivateIpAddress('255.255.255.255'), true);
   assert.equal(isPrivateIpAddress('64:ff9b::7f00:1'), true);
   assert.equal(isPrivateIpAddress('2001:0::1'), true);
   assert.equal(isPrivateIpAddress('2001:db8::1'), true);
