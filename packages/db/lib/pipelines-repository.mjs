@@ -8,6 +8,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import { normalizeTransitionRules } from '../../platform-core/src/pipeline-blueprints.mjs';
 
 const VALID_STATUSES = new Set(['active', 'archived']);
 const ALLOWED_SORT_FIELDS = new Set(['name', 'status', 'created_at', 'updated_at']);
@@ -19,32 +20,40 @@ function normalizeStageInput(stage, index) {
       name: stage.trim() || `Stage ${index + 1}`,
       position: index,
       probability: 100,
-      status: 'active'
+      status: 'active',
+      transitionRules: normalizeTransitionRules()
     };
   }
   const id = (typeof stage?.id === 'string' && stage.id.trim()) ? stage.id.trim() : randomUUID();
   const name = typeof stage?.name === 'string' && stage.name.trim() ? stage.name.trim() : `Stage ${index + 1}`;
   const position = Number.isFinite(Number(stage?.position)) ? Number(stage.position) : index;
-  const probability = Number.isFinite(Number(stage?.probability)) ? Number(stage.probability) : 100;
+  const rawProbability = Number.isFinite(Number(stage?.probability)) ? Number(stage.probability) : 100;
+  const probability = Math.max(0, Math.min(100, rawProbability));
   const status = typeof stage?.status === 'string' && VALID_STATUSES.has(stage.status.trim().toLowerCase())
     ? stage.status.trim().toLowerCase()
     : 'active';
-  return { id, name, position, probability, status };
+  return { id, name, position, probability, status, transitionRules: normalizeTransitionRules(stage?.transitionRules) };
 }
 
 export function normalizePipelineRow(row, stagesRows = null) {
   if (!row) return null;
+  const rawStages = typeof row.stages === 'string' ? JSON.parse(row.stages) : (row.stages || []);
   let stages = Array.isArray(stagesRows) && stagesRows.length > 0
     ? stagesRows.map(s => ({
         id: s.id,
         pipelineId: s.pipeline_id || s.pipelineId,
         name: s.name,
         position: Number(s.position) || 0,
-        probability: Number(s.probability ?? 100),
+        probability: Math.max(0, Math.min(100, Number(s.probability ?? 100))),
         status: s.status || 'active',
+        transitionRules: normalizeTransitionRules(typeof s.transition_rules === 'string' ? JSON.parse(s.transition_rules) : (s.transition_rules ?? s.transitionRules)),
         createdAt: s.created_at?.toISOString?.() || s.created_at
       }))
-    : (typeof row.stages === 'string' ? JSON.parse(row.stages) : (row.stages || []));
+    : (Array.isArray(rawStages) ? rawStages.map(stage => (typeof stage === 'string' ? stage : {
+        ...stage,
+        probability: Math.max(0, Math.min(100, Number(stage?.probability ?? 100))),
+        transitionRules: normalizeTransitionRules(stage?.transitionRules)
+      }))) : rawStages);
 
   return {
     id: row.id,
@@ -68,8 +77,8 @@ export function createPipelinesRepository() {
     for (const stage of normalizedStages) {
       await tx.query(
         `INSERT INTO pipeline_stages (
-          id, agency_id, location_id, pipeline_id, name, position, probability, status
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          id, agency_id, location_id, pipeline_id, name, position, probability, status, transition_rules
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
         [
           stage.id,
           tx.agencyId,
@@ -78,7 +87,8 @@ export function createPipelinesRepository() {
           stage.name,
           stage.position,
           stage.probability,
-          stage.status
+          stage.status,
+          JSON.stringify(stage.transitionRules)
         ]
       );
     }
@@ -237,8 +247,9 @@ export function createPipelinesRepository() {
         pipelineId: s.pipeline_id,
         name: s.name,
         position: Number(s.position) || 0,
-        probability: Number(s.probability ?? 100),
+        probability: Math.max(0, Math.min(100, Number.isFinite(Number(s.probability)) ? Number(s.probability) : 100)),
         status: s.status || 'active',
+        transitionRules: normalizeTransitionRules(typeof s.transition_rules === 'string' ? JSON.parse(s.transition_rules) : (s.transition_rules ?? s.transitionRules)),
         createdAt: s.created_at?.toISOString?.() || s.created_at
       }));
     },
@@ -248,10 +259,11 @@ export function createPipelinesRepository() {
       const normalized = normalizeStageInput(stageData, Number(stageData.position) || 0);
       const res = await tx.query(
         `INSERT INTO pipeline_stages (
-          id, agency_id, location_id, pipeline_id, name, position, probability, status
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+          id, agency_id, location_id, pipeline_id, name, position, probability, status, transition_rules
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         ON CONFLICT (agency_id, location_id, pipeline_id, id) DO UPDATE
-        SET name = EXCLUDED.name, position = EXCLUDED.position, probability = EXCLUDED.probability, status = EXCLUDED.status
+        SET name = EXCLUDED.name, position = EXCLUDED.position, probability = EXCLUDED.probability,
+            status = EXCLUDED.status, transition_rules = EXCLUDED.transition_rules
         RETURNING *`,
         [
           normalized.id,
@@ -261,7 +273,8 @@ export function createPipelinesRepository() {
           normalized.name,
           normalized.position,
           normalized.probability,
-          normalized.status
+          normalized.status,
+          JSON.stringify(normalized.transitionRules)
         ]
       );
       return res.rows[0];

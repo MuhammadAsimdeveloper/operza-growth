@@ -13,6 +13,8 @@
 
 import { randomUUID } from 'node:crypto';
 import { createOpportunitiesRepository } from '../../../packages/db/lib/opportunities-repository.mjs';
+import { createPipelinesRepository } from '../../../packages/db/lib/pipelines-repository.mjs';
+import { evaluateStageTransition } from '../../../packages/platform-core/src/pipeline-blueprints.mjs';
 import { resolveActorPolicyContext } from '../../../packages/db/lib/agency-access-policies-repository.mjs';
 import { runInTenantTx } from '../../../packages/db/lib/tenant-tx.mjs';
 import {
@@ -23,6 +25,50 @@ import {
 } from '../../../packages/platform-core/src/security/route-authz.mjs';
 
 const opportunitiesRepo = createOpportunitiesRepository();
+const pipelinesRepo = createPipelinesRepository();
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function isPlainObject(value) {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function preserveStageTransitionEvidence(existing, patch) {
+  if (!isPlainObject(patch?.customValues)) return patch?.customValues;
+  const customValues = {
+    ...(isPlainObject(existing?.customValues) ? existing.customValues : {}),
+    ...patch.customValues
+  };
+  // Transition evidence is server-owned, including during ordinary CRM edits.
+  delete customValues._operzaStageTransitionEvidence;
+  if (Array.isArray(existing?.customValues?._operzaStageTransitionEvidence)) {
+    customValues._operzaStageTransitionEvidence = existing.customValues._operzaStageTransitionEvidence;
+  }
+  return customValues;
+}
+
+function mergeStageTransitionEvidence(existing, patch, gate, { actorId, fromStageId, toStageId }) {
+  const customValues = {
+    ...(isPlainObject(existing?.customValues) ? existing.customValues : {}),
+    ...(isPlainObject(patch?.customValues) ? patch.customValues : {})
+  };
+  // This key is server-owned. A client cannot forge or replace transition evidence.
+  delete customValues._operzaStageTransitionEvidence;
+  const previous = Array.isArray(existing?.customValues?._operzaStageTransitionEvidence)
+    ? existing.customValues._operzaStageTransitionEvidence
+    : [];
+  customValues._operzaStageTransitionEvidence = [
+    ...previous.slice(-24),
+    {
+      fromStageId,
+      toStageId,
+      completedChecklistIds: gate.completedChecklist,
+      requiredFields: gate.rules.requiredFields,
+      actorId,
+      completedAt: new Date().toISOString()
+    }
+  ];
+  return customValues;
+}
 
 /**
  * Handles all opportunity-related HTTP requests.
@@ -96,6 +142,23 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
       module: 'crm'
     });
     return _cachedPolicyCtx;
+  }
+
+  async function findConfiguredPipeline(pipelineId) {
+    if (!pipelineId) return { pipeline: null, lookupRequired: false };
+    if (pgPool) {
+      // PostgreSQL pipeline IDs are UUIDs. Legacy local/demo pipelines use labels
+      // such as "default" and deliberately retain their pre-Blueprint behaviour.
+      if (!UUID_PATTERN.test(String(pipelineId))) return { pipeline: null, lookupRequired: String(pipelineId) !== 'default' };
+      const pipeline = await runInTenantTx(pgPool, tenantCtx, tx => pipelinesRepo.getPipelineById(tx, String(pipelineId)));
+      return { pipeline, lookupRequired: true };
+    }
+    const pipeline = (state.records?.pipelines || []).find(
+      item => item.id === pipelineId
+        && item.agencyId === agency?.id
+        && (!item.locationId || item.locationId === activeLocation?.id)
+    ) || null;
+    return { pipeline, lookupRequired: Boolean(pipeline) || String(pipelineId) !== 'default' };
   }
 
   async function checkOppAccess(perm, resource) {
@@ -351,6 +414,10 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
     if (!requireTenantContext()) return true;
     if (!requirePerm('opportunities:write', ['opportunities:manage'])) return true;
     const body = await readBody(req);
+    if (body?.customValues !== undefined && !isPlainObject(body.customValues)) {
+      sendJson(res, 400, { error: 'customValues must be a plain object', code: 'INVALID_CUSTOM_VALUES' });
+      return true;
+    }
 
     // Defense-in-depth: strip forbidden client tenant & owner ID injection
     const actorUserId = actor?.user?.id || actor?.keyId || 'system';
@@ -359,6 +426,7 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
     delete body.agency_id;
     delete body.location_id;
     delete body.createdBy;
+    delete body.id;
     const policyCtx = await getPolicyContext();
     const scopeCheck = evaluateDataAccess({ actor: policyActor, permission: 'opportunities:write', module: 'crm', policies: policyCtx.policies, teamIds: policyCtx.teamIds, locationId: activeLocation?.id });
     if (scopeCheck.effectiveScope !== 'agency') {
@@ -404,6 +472,74 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
     if (body.pipeline && !body.pipelineId) {
       body.pipelineId = body.pipeline;
     }
+
+    // A caller must not bypass Blueprint requirements by creating a deal
+    // directly in a later configured stage instead of progressing through it.
+    if (isPlainObject(body.customValues)) {
+      body.customValues = preserveStageTransitionEvidence(null, body);
+    }
+    const initialPipelineId = body.pipelineId || body.pipeline;
+    let initialStageId = body.stageId || body.stage;
+    if (initialPipelineId) {
+      const { pipeline, lookupRequired } = await findConfiguredPipeline(initialPipelineId);
+      if (lookupRequired && !pipeline) {
+        sendJson(res, 404, { error: 'Destination pipeline not found in this location', code: 'PIPELINE_NOT_FOUND' });
+        return true;
+      }
+      if (String(pipeline?.status || '').toLowerCase() === 'archived') {
+        sendJson(res, 409, { error: 'An archived pipeline cannot receive opportunities', code: 'PIPELINE_ARCHIVED' });
+        return true;
+      }
+      if (pipeline) {
+        if (!initialStageId) {
+          const firstStage = (pipeline.stages || [])[0];
+          initialStageId = firstStage
+            ? (typeof firstStage === 'string' ? firstStage : (firstStage.id || firstStage.name))
+            : null;
+        }
+        const targetStage = (pipeline.stages || []).find(stage =>
+          String(typeof stage === 'string' ? stage : (stage.id || stage.name)) === String(initialStageId)
+        );
+        if (!targetStage) {
+          sendJson(res, 422, { error: 'Destination stage does not belong to this pipeline', code: 'PIPELINE_STAGE_NOT_FOUND' });
+          return true;
+        }
+        if (typeof targetStage === 'object' && String(targetStage.status || '').toLowerCase() === 'archived') {
+          sendJson(res, 409, { error: 'An archived pipeline stage cannot receive opportunities', code: 'PIPELINE_STAGE_ARCHIVED' });
+          return true;
+        }
+        const canonicalStageId = typeof targetStage === 'string' ? targetStage : (targetStage.id || targetStage.name);
+        const canonicalStageName = typeof targetStage === 'string' ? targetStage : targetStage.name;
+        body.stageId = canonicalStageId;
+        body.stage = canonicalStageName;
+        const gate = evaluateStageTransition({
+          opportunity: { ...body, customValues: isPlainObject(body.customValues) ? body.customValues : {} },
+          transitionRules: typeof targetStage === 'string' ? {} : targetStage.transitionRules,
+          completedChecklist: body.completedChecklist
+        });
+        if (!gate.allowed) {
+          sendJson(res, 409, {
+            error: 'Complete the required fields and checklist before creating an opportunity in this stage.',
+            code: 'PIPELINE_STAGE_REQUIREMENTS_NOT_MET',
+            details: {
+              pipelineId: initialPipelineId,
+              stageId: canonicalStageId,
+              stageName: canonicalStageName,
+              missingFields: gate.missingFields,
+              missingChecklist: gate.missingChecklist,
+              requiredFields: gate.rules.requiredFields
+            }
+          });
+          return true;
+        }
+        body.customValues = mergeStageTransitionEvidence({}, body, gate, {
+          actorId: tenantCtx.actorId,
+          fromStageId: null,
+          toStageId: canonicalStageId
+        });
+      }
+    }
+    delete body.completedChecklist;
 
     if (pgPool) {
       try {
@@ -500,6 +636,10 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
     if (!requireTenantContext()) return true;
     if (!requirePerm('opportunities:write', ['opportunities:manage'])) return true;
     const body = await readBody(req);
+    if (body?.customValues !== undefined && !isPlainObject(body.customValues)) {
+      sendJson(res, 400, { error: 'customValues must be a plain object', code: 'INVALID_CUSTOM_VALUES' });
+      return true;
+    }
 
     // Strip forbidden tenant injection and ID mutation
     delete body.id;
@@ -537,6 +677,76 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
           return true;
         }
         previousStage = existing.stageId;
+        if (isPlainObject(body.customValues)) {
+          body.customValues = preserveStageTransitionEvidence(existing, body);
+        }
+        const targetPipelineId = body.pipelineId || existing.pipelineId;
+        const targetStageId = body.stageId || existing.stageId;
+        const stageChanged = Boolean(targetStageId && (
+          targetStageId !== existing.stageId || targetPipelineId !== existing.pipelineId
+        ));
+
+        if (stageChanged) {
+          const { pipeline, lookupRequired } = await findConfiguredPipeline(targetPipelineId);
+          if (lookupRequired && !pipeline) {
+            sendJson(res, 404, { error: 'Destination pipeline not found in this location', code: 'PIPELINE_NOT_FOUND' });
+            return true;
+          }
+          if (String(pipeline?.status || '').toLowerCase() === 'archived') {
+            sendJson(res, 409, { error: 'An archived pipeline cannot receive opportunities', code: 'PIPELINE_ARCHIVED' });
+            return true;
+          }
+          if (pipeline) {
+            const targetStage = (pipeline.stages || []).find(stage =>
+              String(typeof stage === 'string' ? stage : (stage.id || stage.name)) === String(targetStageId)
+            );
+            if (!targetStage) {
+              sendJson(res, 422, { error: 'Destination stage does not belong to this pipeline', code: 'PIPELINE_STAGE_NOT_FOUND' });
+              return true;
+            }
+            if (typeof targetStage === 'object' && String(targetStage.status || '').toLowerCase() === 'archived') {
+              sendJson(res, 409, { error: 'An archived pipeline stage cannot receive opportunities', code: 'PIPELINE_STAGE_ARCHIVED' });
+              return true;
+            }
+            const canonicalStageId = typeof targetStage === 'string' ? targetStage : (targetStage.id || targetStage.name);
+            body.stageId = canonicalStageId;
+            body.stage = typeof targetStage === 'string' ? targetStage : targetStage.name;
+
+            const proposedCustomValues = {
+              ...(isPlainObject(existing.customValues) ? existing.customValues : {}),
+              ...(isPlainObject(body.customValues) ? body.customValues : {})
+            };
+            const proposedOpportunity = { ...existing, ...body, customValues: proposedCustomValues };
+            const gate = evaluateStageTransition({
+              opportunity: proposedOpportunity,
+              transitionRules: typeof targetStage === 'string' ? {} : targetStage.transitionRules,
+              completedChecklist: body.completedChecklist
+            });
+            if (!gate.allowed) {
+              sendJson(res, 409, {
+                error: 'Complete the required fields and checklist before moving this opportunity.',
+                code: 'PIPELINE_STAGE_REQUIREMENTS_NOT_MET',
+                details: {
+                  pipelineId: targetPipelineId,
+                  stageId: targetStageId,
+                  stageName: typeof targetStage === 'string' ? targetStage : targetStage.name,
+                  missingFields: gate.missingFields,
+                  missingChecklist: gate.missingChecklist,
+                  requiredFields: gate.rules.requiredFields
+                }
+              });
+              return true;
+            }
+
+            body.customValues = mergeStageTransitionEvidence(existing, body, gate, {
+              actorId: tenantCtx.actorId,
+              fromStageId: existing.stageId,
+              toStageId: canonicalStageId
+            });
+          }
+        }
+        delete body.completedChecklist;
+
         const updated = await runInTenantTx(pgPool, tenantCtx, async (tx) => opportunitiesRepo.update(tx, recordId, body));
 
         if (!updated) {
@@ -593,6 +803,73 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
     }
 
     const previousRecord = { ...state.records.opportunities[index] };
+    if (isPlainObject(body.customValues)) {
+      body.customValues = preserveStageTransitionEvidence(previousRecord, body);
+    }
+    const targetPipelineId = body.pipelineId || previousRecord.pipelineId || previousRecord.pipeline;
+    const targetStageId = body.stageId || body.stage || previousRecord.stageId || previousRecord.stage;
+    const stageChanged = Boolean(targetStageId && (
+      targetStageId !== (previousRecord.stageId || previousRecord.stage)
+      || targetPipelineId !== (previousRecord.pipelineId || previousRecord.pipeline)
+    ));
+
+    if (stageChanged) {
+      const { pipeline, lookupRequired } = await findConfiguredPipeline(targetPipelineId);
+      if (String(pipeline?.status || '').toLowerCase() === 'archived') {
+        sendJson(res, 409, { error: 'An archived pipeline cannot receive opportunities', code: 'PIPELINE_ARCHIVED' });
+        return true;
+      }
+      if (pipeline) {
+        const targetStage = (pipeline.stages || []).find(stage =>
+          String(typeof stage === 'string' ? stage : (stage.id || stage.name)) === String(targetStageId)
+        );
+        if (!targetStage) {
+          sendJson(res, 422, { error: 'Destination stage does not belong to this pipeline', code: 'PIPELINE_STAGE_NOT_FOUND' });
+          return true;
+        }
+        if (typeof targetStage === 'object' && String(targetStage.status || '').toLowerCase() === 'archived') {
+          sendJson(res, 409, { error: 'An archived pipeline stage cannot receive opportunities', code: 'PIPELINE_STAGE_ARCHIVED' });
+          return true;
+        }
+        const canonicalStageId = typeof targetStage === 'string' ? targetStage : (targetStage.id || targetStage.name);
+        body.stageId = canonicalStageId;
+        body.stage = typeof targetStage === 'string' ? targetStage : targetStage.name;
+        const proposedCustomValues = {
+          ...(isPlainObject(previousRecord.customValues) ? previousRecord.customValues : {}),
+          ...(isPlainObject(body.customValues) ? body.customValues : {})
+        };
+        const gate = evaluateStageTransition({
+          opportunity: { ...previousRecord, ...body, customValues: proposedCustomValues },
+          transitionRules: typeof targetStage === 'string' ? {} : targetStage.transitionRules,
+          completedChecklist: body.completedChecklist
+        });
+        if (!gate.allowed) {
+          sendJson(res, 409, {
+            error: 'Complete the required fields and checklist before moving this opportunity.',
+            code: 'PIPELINE_STAGE_REQUIREMENTS_NOT_MET',
+            details: {
+              pipelineId: targetPipelineId,
+              stageId: targetStageId,
+              stageName: typeof targetStage === 'string' ? targetStage : targetStage.name,
+              missingFields: gate.missingFields,
+              missingChecklist: gate.missingChecklist,
+              requiredFields: gate.rules.requiredFields
+            }
+          });
+          return true;
+        }
+        body.customValues = mergeStageTransitionEvidence(previousRecord, body, gate, {
+          actorId: tenantCtx.actorId,
+          fromStageId: previousRecord.stageId || previousRecord.stage,
+          toStageId: canonicalStageId
+        });
+      } else if (lookupRequired) {
+        sendJson(res, 404, { error: 'Destination pipeline not found in this location', code: 'PIPELINE_NOT_FOUND' });
+        return true;
+      }
+    }
+    delete body.completedChecklist;
+
     const updated = {
       ...state.records.opportunities[index],
       ...body,

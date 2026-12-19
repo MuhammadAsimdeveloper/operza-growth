@@ -51,7 +51,7 @@ function createInMemoryPipelinesPool() {
           }
 
           if (normSql.startsWith('INSERT INTO pipeline_stages')) {
-            const [id, agencyId, locationId, pipelineId, name, position, probability, status] = params;
+            const [id, agencyId, locationId, pipelineId, name, position, probability, status, transitionRules] = params;
             if (agencyId !== currentAgencyId || locationId !== currentLocationId) {
               throw new Error('RLS check violation on INSERT INTO pipeline_stages');
             }
@@ -67,6 +67,7 @@ function createInMemoryPipelinesPool() {
               position: Number(position) || 0,
               probability: Number(probability ?? 100),
               status: status || 'active',
+              transition_rules: typeof transitionRules === 'string' ? JSON.parse(transitionRules) : (transitionRules || { requiredFields: [], checklist: [] }),
               created_at: new Date()
             };
             if (existingIdx >= 0) {
@@ -190,7 +191,7 @@ test('PipelinesRepository — Full CRUD, normalized stages sync & TenantTx isola
       name: 'Enterprise Sales Pipeline',
       description: 'B2B outbound closing funnel',
       stages: [
-        { name: 'Qualified Lead', probability: 20 },
+        { name: 'Qualified Lead', probability: 20, transitionRules: { requiredFields: ['contactId'], checklist: [{ id: 'discovery', title: 'Discovery completed' }] } },
         { name: 'Discovery Call', probability: 50 },
         { name: 'Closed Won', probability: 100 }
       ]
@@ -200,12 +201,18 @@ test('PipelinesRepository — Full CRUD, normalized stages sync & TenantTx isola
   assert.ok(created.id);
   assert.equal(created.name, 'Enterprise Sales Pipeline');
   assert.equal(created.stages.length, 3);
+  assert.deepEqual(created.stages[0].transitionRules, {
+    requiredFields: ['contactId'],
+    checklist: [{ id: 'discovery', title: 'Discovery completed', required: true }]
+  });
+  assert.deepEqual(pool.pipelineStages[0].transition_rules, created.stages[0].transitionRules);
   assert.equal(pool.pipelineStages.length, 3, 'Normalized pipeline_stages rows must be created');
 
   // 2. Read & list under Tenant A
   const fetched = await runInTenantTx(pool, tenantA, async (tx) => repo.getPipelineById(tx, created.id));
   assert.equal(fetched.id, created.id);
   assert.equal(fetched.stages[1].name, 'Discovery Call');
+  assert.equal(fetched.stages[0].transitionRules.checklist[0].id, 'discovery');
 
   const listed = await runInTenantTx(pool, tenantA, async (tx) => repo.listPipelines(tx));
   assert.equal(listed.pipelines.length, 1);
@@ -223,13 +230,14 @@ test('PipelinesRepository — Full CRUD, normalized stages sync & TenantTx isola
     return repo.updatePipeline(tx, created.id, {
       name: 'Enterprise Sales v2',
       stages: [
-        { id: fetched.stages[0].id, name: 'Qualified Lead', probability: 25 },
+        { id: fetched.stages[0].id, name: 'Qualified Lead', probability: 25, transitionRules: { requiredFields: ['contactId', 'value'], checklist: [] } },
         { name: 'Proposal Sent', probability: 75 }
       ]
     });
   });
   assert.equal(updated.name, 'Enterprise Sales v2');
   assert.equal(updated.stages.length, 2);
+  assert.deepEqual(updated.stages[0].transitionRules.requiredFields, ['contactId', 'value']);
   assert.equal(pool.pipelineStages.length, 2);
 
   // 5. Delete pipeline cascades stages

@@ -11,8 +11,28 @@ import { randomUUID } from 'node:crypto';
 import { createPipelinesRepository } from '../../../packages/db/lib/pipelines-repository.mjs';
 import { runInTenantTx } from '../../../packages/db/lib/tenant-tx.mjs';
 import { checkActorPermission } from '../../../packages/platform-core/src/security/route-authz.mjs';
+import { normalizeTransitionRules } from '../../../packages/platform-core/src/pipeline-blueprints.mjs';
 
 const pipelinesRepo = createPipelinesRepository();
+
+function normalizeMemoryStages(stages) {
+  if (stages === undefined || stages === null) return [];
+  if (!Array.isArray(stages) || stages.length > 50) {
+    throw Object.assign(new TypeError('Pipeline stages must be an array with at most 50 entries'), { code: 'PIPELINE_STAGE_RULES_INVALID' });
+  }
+  return stages.map((stage, index) => {
+    if (typeof stage === 'string') return stage.trim() || `Stage ${index + 1}`;
+    if (!stage || typeof stage !== 'object' || Array.isArray(stage)) {
+      throw Object.assign(new TypeError('Every pipeline stage must be an object or stage name'), { code: 'PIPELINE_STAGE_RULES_INVALID' });
+    }
+    const rawProbability = Number.isFinite(Number(stage.probability)) ? Number(stage.probability) : 100;
+    return {
+      ...stage,
+      probability: Math.max(0, Math.min(100, rawProbability)),
+      transitionRules: normalizeTransitionRules(stage.transitionRules)
+    };
+  });
+}
 
 function checkScope(actor, requiredScope, alternativeScopes = []) {
   return checkActorPermission(actor, requiredScope, alternativeScopes);
@@ -125,19 +145,29 @@ export async function handlePipelinesRoutes(req, res, ctx) {
         broadcast('crm.pipelines.created', created);
         sendJson(res, 201, created);
       } catch (err) {
-        sendJson(res, 500, { error: 'Failed to create pipeline: ' + err.message });
+        sendJson(res, err?.code === 'PIPELINE_STAGE_RULES_INVALID' ? 400 : 500, {
+          error: 'Failed to create pipeline: ' + err.message,
+          code: err?.code || 'INTERNAL_ERROR'
+        });
       }
       return true;
     }
 
     state.records.pipelines = state.records.pipelines || [];
+    let normalizedStages;
+    try {
+      normalizedStages = normalizeMemoryStages(sanitized.stages);
+    } catch (err) {
+      sendJson(res, 400, { error: err.message, code: err.code || 'PIPELINE_STAGE_RULES_INVALID' });
+      return true;
+    }
     const created = {
       ...sanitized,
       id: randomUUID(),
       agencyId: agency.id,
       locationId: activeLocation.id,
       name: sanitized.name.trim(),
-      stages: Array.isArray(sanitized.stages) ? sanitized.stages : [],
+      stages: normalizedStages,
       status: sanitized.status || 'active',
       description: sanitized.description || '',
       createdAt: new Date().toISOString(),
@@ -208,7 +238,10 @@ export async function handlePipelinesRoutes(req, res, ctx) {
         broadcast('crm.pipelines.updated', updated);
         sendJson(res, 200, updated);
       } catch (err) {
-        sendJson(res, 500, { error: 'Failed to update pipeline: ' + err.message });
+        sendJson(res, err?.code === 'PIPELINE_STAGE_RULES_INVALID' ? 400 : 500, {
+          error: 'Failed to update pipeline: ' + err.message,
+          code: err?.code || 'INTERNAL_ERROR'
+        });
       }
       return true;
     }
@@ -221,9 +254,19 @@ export async function handlePipelinesRoutes(req, res, ctx) {
       sendJson(res, 404, { error: 'Pipeline not found' });
       return true;
     }
+    let normalizedStages;
+    try {
+      normalizedStages = sanitized.stages === undefined
+        ? state.records.pipelines[idx].stages || []
+        : normalizeMemoryStages(sanitized.stages);
+    } catch (err) {
+      sendJson(res, 400, { error: err.message, code: err.code || 'PIPELINE_STAGE_RULES_INVALID' });
+      return true;
+    }
     const updated = {
       ...state.records.pipelines[idx],
       ...sanitized,
+      stages: normalizedStages,
       id: pipelineId,
       agencyId: agency.id,
       locationId: activeLocation.id,

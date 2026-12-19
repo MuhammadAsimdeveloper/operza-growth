@@ -13,6 +13,7 @@ on:
       - master
       - main
       - 'feat/**'
+      - 'fix/**'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -59,6 +60,9 @@ jobs:
 
       - name: Database Schema & Logic Unit Tests
         run: npm --workspace=@operza/db test
+
+      - name: API Domain & Route Contract Tests
+        run: npm --workspace=@operza/api test
 
       - name: API Boundary & Zapier Authorization Tests
         run: node --test apps/api/test/zapier-authz.test.mjs apps/api/test/zapier-endpoints.test.mjs
@@ -118,7 +122,7 @@ jobs:
           MIGRATION_DATABASE_URL: postgresql://operza_ci_admin:ci_test_password_123@127.0.0.1:5432/operza_ci_test
         run: node packages/db/scripts/wait-for-postgres.mjs
 
-      - name: Execute Deterministic Migration Chain 001-053
+      - name: Execute Deterministic Migration Chain 001-058
         env:
           MIGRATION_DATABASE_URL: postgresql://operza_ci_admin:ci_test_password_123@127.0.0.1:5432/operza_ci_test
         run: node packages/db/scripts/migrate.mjs
