@@ -113,7 +113,7 @@ test('Integration connection stays pending until HubSpot verifies the encrypted 
     body: {
       connectorId: 'hubspot',
       accountLabel: 'Sales CRM',
-      credential: 'pat-na1-' + 'x'.repeat(32),
+      credential: 'hs_service_key_test_12345678901234567890,
       config: {}
     }
   });
@@ -147,7 +147,7 @@ test('Integration connection stays pending until HubSpot verifies the encrypted 
   assert.equal(result.status, 200);
   assert.equal(result.body.connection.status, 'active');
   assert.equal(result.body.verification.verified, true);
-  assert.equal(verifiedSecret, 'pat-na1-' + 'x'.repeat(32));
+  assert.equal(verifiedSecret, 'hs_service_key_test_12345678901234567890);
   assert.equal(JSON.stringify(result.body).includes(verifiedSecret), false);
   assert.equal(JSON.stringify(result.body).includes([...secrets.keys()][0]), false);
 });
@@ -162,7 +162,7 @@ test('Integration connection never becomes active when provider credential verif
   const create = exchange({
     method: 'POST',
     pathname: '/api/integrations/v2/connections',
-    body: { connectorId: 'hubspot', credential: 'pat-na1-' + 'x'.repeat(32) }
+    body: { connectorId: 'hubspot', credential: 'hs_service_key_test_12345678901234567890 }
   });
   await handleIntegrations2Routes(create.req, create.res, {
     ...ctx, method: 'POST', pathname: '/api/integrations/v2/connections',

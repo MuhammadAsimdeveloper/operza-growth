@@ -343,7 +343,7 @@ export const hubspotCrmAdapter = Object.freeze({
   providerKey: 'hubspot.crm',
   channel: 'crm',
   async verify({ secret, fetchFn = globalThis.fetch } = {}) {
-    if (typeof secret !== 'string' || !(typeof secret === 'string' && secret.trim().length >= 12 && secret.length <= 8192)) {
+    if (typeof secret !== 'string' || secret.trim().length < 12 || secret.length > 8192) {
       return { verified: false, code: 'INVALID_CREDENTIAL_FORMAT' };
     }
     try {
@@ -360,7 +360,7 @@ export const hubspotCrmAdapter = Object.freeze({
     }
   },
   async dispatch({ secret, payload = {}, signal, fetchFn = globalThis.fetch } = {}) {
-    if (typeof secret !== 'string' || !(typeof secret === 'string' && secret.trim().length >= 12 && secret.length <= 8192)) {
+    if (typeof secret !== 'string' || secret.trim().length < 12 || secret.length > 8192) {
       return failure('INVALID_CREDENTIAL_FORMAT', 0, false);
     }
     const action = payload.action || payload.operation;
