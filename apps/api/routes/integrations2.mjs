@@ -4,6 +4,7 @@
  * ============================================================================
  */
 
+import { randomUUID } from 'node:crypto';
 import { runInTenantTx } from '../../../packages/db/lib/tenant-tx.mjs';
 import { createIntegrations2Repository } from '../../../packages/db/lib/integrations-2-repository.mjs';
 import { createConnectorSdkV2 } from '../../../packages/platform-core/src/connector-sdk-v2.mjs';
@@ -29,7 +30,9 @@ export async function handleIntegrations2Routes(req, res, ctx) {
     pgPool,
     readBody,
     sendJson,
-    auditLog
+    auditLog,
+    secretResolver,
+    providerAdapterRegistry
   } = ctx;
 
   if (!pathname.startsWith('/api/integrations/v2/')) {
