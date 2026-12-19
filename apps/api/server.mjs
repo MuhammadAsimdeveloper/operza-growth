@@ -7834,7 +7834,7 @@ const server = createServer(async (req, res) => {
       ];
     };
 
-    if (await handleIntegrations2Routes(req, res, { method, pathname, url, actor, agency, activeLocation, pgPool, readBody, sendJson, auditLog })) {
+    if (await handleIntegrations2Routes(req, res, { method, pathname, url, actor, agency, activeLocation, pgPool, readBody, sendJson, auditLog, secretResolver, providerAdapterRegistry })) {
       return;
     }
 
