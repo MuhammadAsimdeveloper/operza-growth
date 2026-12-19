@@ -38,22 +38,29 @@ const AVAILABLE_SCOPES = [
   'contacts:write',
   'opportunities:read',
   'opportunities:write',
-  'workflows:read',
-  'workflows:write',
-  'workflows:trigger',
-  'invoices:read',
-  'invoices:write',
-  'payments:read',
-  'payments:write',
-  'forms:read',
-  'forms:write',
   'calendars:read',
   'calendars:write',
+  'scheduling:read',
+  'scheduling:write',
   'appointments:read',
   'appointments:write',
   'pipelines:read',
   'pipelines:write',
   'funnels:read',
+  'funnels:write',
+  'websites:read',
+  'websites:write',
+  'orders:read',
+  'orders:write',
+  'invoices:read',
+  'invoices:write',
+  'payments:read',
+  'payments:write',
+  'workflows:read',
+  'workflows:write',
+  'workflows:trigger',
+  'forms:read',
+  'forms:write',
 ];
 
 const AVAILABLE_EVENTS = [
@@ -625,11 +632,11 @@ export default function Developers() {
                           onChange={() => {
                             if (checked) {
                               setKeyScopes(keyScopes.filter((s) => s !== scope));
-                            } else if (keyScopes.length < 20) {
+                            } else if (keyScopes.length < 27) {
                               setKeyScopes([...keyScopes, scope]);
                               setKeyError(null);
                             } else {
-                              setKeyError('An API key can have no more than 20 scopes.');
+                              setKeyError('An API key can have no more than 27 scopes.');
                             }
                           }}
                         />
