@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resendEmailAdapter, sendgridEmailAdapter, twilioSmsAdapter, whatsappMetaAdapter, stripePaymentAdapter, createProviderAdapterRegistry } from '../src/provider-adapters.mjs';
+import { resendEmailAdapter, sendgridEmailAdapter, twilioSmsAdapter, whatsappMetaAdapter, stripePaymentAdapter, hubspotCrmAdapter, createProviderAdapterRegistry } from '../src/provider-adapters.mjs';
 
 const sid = 'AC' + 'a'.repeat(32);
 const consent = (channel, contactId) => ({ status: 'granted', channel, contactId, purpose: 'transactional' });
@@ -120,4 +120,86 @@ test('registry exposes implemented providers', () => {
   assert.equal(registry.has('sms.twilio'), true);
   assert.equal(registry.has('whatsapp.meta_cloud'), true);
   assert.equal(registry.has('payments.stripe'), true);
+  assert.equal(registry.has('hubspot.crm'), true);
 });
+
+test('HubSpot verifies private-app credentials against the CRM API', async () => {
+  let seen;
+  const result = await hubspotCrmAdapter.verify({
+    secret: 'pat-na1-' + 'x'.repeat(32),
+    fetchFn: async (url, options) => {
+      seen = { url, options };
+      return response(200, { results: [], paging: {} });
+    }
+  });
+  assert.equal(result.verified, true);
+  assert.equal(seen.url, 'https://api.hubapi.com/crm/v3/objects/contacts?limit=1');
+  assert.equal(seen.options.headers.Authorization, 'Bearer pat-na1-' + 'x'.repeat(32));
+});
+
+test('HubSpot finds an existing contact by email using a bounded CRM search', async () => {
+  let seen;
+  const result = await hubspotCrmAdapter.dispatch({
+    secret: 'pat-na1-' + 'x'.repeat(32),
+    payload: { action: 'find_contact', email: 'ava@example.com' },
+    fetchFn: async (url, options) => {
+      seen = { url, options };
+      return response(200, { results: [{ id: '12345', properties: { email: 'ava@example.com', firstname: 'Ava' } }] });
+    }
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.providerRecordId, '12345');
+  assert.equal(seen.url, 'https://api.hubapi.com/crm/v3/objects/contacts/search');
+  assert.match(seen.options.body, /ava@example.com/);
+});
+
+test('HubSpot upsert creates or updates only allow-listed contact properties and returns a real ID', async () => {
+  const calls = [];
+  const result = await hubspotCrmAdapter.dispatch({
+    secret: 'pat-na1-' + 'x'.repeat(32),
+    payload: {
+      action: 'upsert_contact',
+      email: 'ava@example.com',
+      firstName: 'Ava',
+      lastName: 'Khan',
+      phone: '+15551234567',
+      company: 'Operza',
+      isAdmin: true
+    },
+    fetchFn: async (url, options) => {
+      calls.push({ url, options });
+      if (url.endsWith('/search')) return response(200, { results: [{ id: '12345', properties: { email: 'ava@example.com' } }] });
+      return response(200, { id: '12345', properties: { email: 'ava@example.com', firstname: 'Ava' } });
+    }
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.providerRecordId, '12345');
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].options.method, 'PATCH');
+  const body = JSON.parse(calls[1].options.body);
+  assert.deepEqual(body.properties, {
+    email: 'ava@example.com', firstname: 'Ava', lastname: 'Khan',
+    phone: '+15551234567', company: 'Operza'
+  });
+});
+
+test('HubSpot rejects invalid operations and never reports success without a provider record receipt', async () => {
+  const unsupported = await hubspotCrmAdapter.dispatch({
+    secret: 'pat-na1-' + 'x'.repeat(32),
+    payload: { action: 'delete_all_contacts' },
+    fetchFn: async () => { throw new Error('must not call network'); }
+  });
+  assert.equal(unsupported.ok, false);
+  assert.equal(unsupported.code, 'UNSUPPORTED_HUBSPOT_ACTION');
+
+  const failed = await hubspotCrmAdapter.dispatch({
+    secret: 'pat-na1-' + 'x'.repeat(32),
+    payload: { action: 'upsert_contact', email: 'ava@example.com' },
+    fetchFn: async (url) => url.endsWith('/search')
+      ? response(200, { results: [] })
+      : response(200, {})
+  });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.code, 'HUBSPOT_RECEIPT_MISSING');
+});
+
