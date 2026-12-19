@@ -88,7 +88,7 @@ export function getApiKeyScopeRequirement(method, pathname) {
     return { delegated: true };
   }
 
-  if (path.startsWith('/api/workflows')) {
+  if (path === '/api/workflows' || path.startsWith('/api/workflows/')) {
     if (verb === 'POST' && /\/(trigger|execute|run)(\/|$)/.test(path)) {
       return { requiredScope: 'workflows:trigger', alternatives: ['workflows:write', 'workflows:execute'] };
     }
@@ -115,7 +115,7 @@ export function getApiKeyScopeRequirement(method, pathname) {
 }
 
 export function canManageDeveloperHub(actor) {
-  if (!actor || actor.apiKey || actor.user?.isApiKey || actor.user?.isPlatformAdmin && actor.apiKey) {
+  if (!actor || actor.apiKey || actor.user?.isApiKey) {
     return false;
   }
   if (actor.user?.status && actor.user.status !== 'active') return false;
@@ -219,7 +219,6 @@ export async function postSafeWebhookJson(rawUrl, payload, extraHeaders = {}, {
     let request;
     try {
       request = requestFn(requestOptions, response => {
-        response.resume?.();
         response.once?.('error', error => finish(reject, error));
         response.once?.('end', () => finish(resolve, { statusCode: response.statusCode || 0 }));
         if (!response.once && !response.on) {
@@ -227,6 +226,7 @@ export async function postSafeWebhookJson(rawUrl, payload, extraHeaders = {}, {
         } else if (response.complete === true) {
           finish(resolve, { statusCode: response.statusCode || 0 });
         }
+        response.resume?.();
       });
     } catch (error) {
       finish(reject, error);
