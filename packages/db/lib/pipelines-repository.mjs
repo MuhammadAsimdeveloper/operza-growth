@@ -77,8 +77,8 @@ export function createPipelinesRepository() {
     for (const stage of normalizedStages) {
       await tx.query(
         `INSERT INTO pipeline_stages (
-          id, agency_id, location_id, pipeline_id, name, position, probability, status
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          id, agency_id, location_id, pipeline_id, name, position, probability, status, transition_rules
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
         [
           stage.id,
           tx.agencyId,
@@ -87,7 +87,8 @@ export function createPipelinesRepository() {
           stage.name,
           stage.position,
           stage.probability,
-          stage.status
+          stage.status,
+          JSON.stringify(stage.transitionRules)
         ]
       );
     }
@@ -248,6 +249,7 @@ export function createPipelinesRepository() {
         position: Number(s.position) || 0,
         probability: Number(s.probability ?? 100),
         status: s.status || 'active',
+        transitionRules: normalizeTransitionRules(typeof s.transition_rules === 'string' ? JSON.parse(s.transition_rules) : (s.transition_rules ?? s.transitionRules)),
         createdAt: s.created_at?.toISOString?.() || s.created_at
       }));
     },
@@ -257,10 +259,11 @@ export function createPipelinesRepository() {
       const normalized = normalizeStageInput(stageData, Number(stageData.position) || 0);
       const res = await tx.query(
         `INSERT INTO pipeline_stages (
-          id, agency_id, location_id, pipeline_id, name, position, probability, status
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+          id, agency_id, location_id, pipeline_id, name, position, probability, status, transition_rules
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         ON CONFLICT (agency_id, location_id, pipeline_id, id) DO UPDATE
-        SET name = EXCLUDED.name, position = EXCLUDED.position, probability = EXCLUDED.probability, status = EXCLUDED.status
+        SET name = EXCLUDED.name, position = EXCLUDED.position, probability = EXCLUDED.probability,
+            status = EXCLUDED.status, transition_rules = EXCLUDED.transition_rules
         RETURNING *`,
         [
           normalized.id,
@@ -270,7 +273,8 @@ export function createPipelinesRepository() {
           normalized.name,
           normalized.position,
           normalized.probability,
-          normalized.status
+          normalized.status,
+          JSON.stringify(normalized.transitionRules)
         ]
       );
       return res.rows[0];
