@@ -229,47 +229,7 @@ export async function executeDurableProviderAction({
     throw new Error('Valid actionHash is required for provider execution');
   }
 
-  // Pre-claim receipt before remote dispatch
-  const capability = getProviderCapability(providerKey);
-  const hasVerifiedIdempotency = capability?.safeRetryAfterAmbiguous === true;
   let claimToken = null;
-  if (outboxRepo && pool) {
-    const claim = await outboxRepo.claimActionReceipt({
-      tenantId,
-      locationId: locId,
-      executionId: executionId || 'unknown_execution',
-      nodeId: node.id,
-      actionHash,
-      providerKey,
-      workerId: workerId || 'system_worker',
-      leaseSeconds: 60,
-      hasVerifiedIdempotency
-    });
-    claimToken = claim.claimToken;
-
-    if (!claim.acquired) {
-      if (claim.status === 'succeeded') {
-        // Return stored result on duplicate dispatch without re-calling adapter
-        return claim.result || { ok: true, idempotencyReused: true, providerReceipt: claim.providerReceipt };
-      }
-      if (claim.status === 'indeterminate') {
-        throw Object.assign(new Error(`Action ${actionHash} for node ${node.id} is in indeterminate state`), {
-          code: 'ACTION_INDETERMINATE',
-          retryable: false
-        });
-      }
-      if (claim.status === 'in_progress') {
-        throw Object.assign(new Error(`Action ${actionHash} for node ${node.id} is already in progress`), {
-          code: 'ACTION_ALREADY_IN_PROGRESS',
-          retryable: true
-        });
-      }
-      throw Object.assign(new Error(`Failed to claim action receipt for node ${node.id}`), {
-        code: 'ACTION_CLAIM_FAILED',
-        retryable: true
-      });
-    }
-  }
 
   // A workflow node identifies a tenant-owned connection by ID only. The worker
   // resolves its private vault reference after checking active status and provider
@@ -343,6 +303,48 @@ export async function executeDurableProviderAction({
         }).catch(() => {});
       }
       throw new PermanentJobError(`Communication consent missing or revoked for contact ${contactId} on ${channel}`, 'CONSENT_REQUIRED');
+    }
+  }
+
+  // Pre-claim receipt before remote dispatch
+  const capability = getProviderCapability(providerKey);
+  const hasVerifiedIdempotency = capability?.safeRetryAfterAmbiguous === true;
+  let claimToken = null;
+  if (outboxRepo && pool) {
+    const claim = await outboxRepo.claimActionReceipt({
+      tenantId,
+      locationId: locId,
+      executionId: executionId || 'unknown_execution',
+      nodeId: node.id,
+      actionHash,
+      providerKey,
+      workerId: workerId || 'system_worker',
+      leaseSeconds: 60,
+      hasVerifiedIdempotency
+    });
+    claimToken = claim.claimToken;
+
+    if (!claim.acquired) {
+      if (claim.status === 'succeeded') {
+        // Return stored result on duplicate dispatch without re-calling adapter
+        return claim.result || { ok: true, idempotencyReused: true, providerReceipt: claim.providerReceipt };
+      }
+      if (claim.status === 'indeterminate') {
+        throw Object.assign(new Error(`Action ${actionHash} for node ${node.id} is in indeterminate state`), {
+          code: 'ACTION_INDETERMINATE',
+          retryable: false
+        });
+      }
+      if (claim.status === 'in_progress') {
+        throw Object.assign(new Error(`Action ${actionHash} for node ${node.id} is already in progress`), {
+          code: 'ACTION_ALREADY_IN_PROGRESS',
+          retryable: true
+        });
+      }
+      throw Object.assign(new Error(`Failed to claim action receipt for node ${node.id}`), {
+        code: 'ACTION_CLAIM_FAILED',
+        retryable: true
+      });
     }
   }
 
