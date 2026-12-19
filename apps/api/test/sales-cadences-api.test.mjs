@@ -174,3 +174,39 @@ test('pausing an enrolment temporarily cancels its tasks and resume restores onl
     assert.equal(task.status, status === 'paused' ? 'cancelled' : 'pending');
   }
 });
+
+test('Sales Cadences API activates a draft and rejects unknown cadence IDs', async () => {
+  const { ctx, state } = makeContext();
+  state.records.salesCadences.push({
+    id: 'cadence-1',
+    agencyId: 'agency-1',
+    locationId: 'loc-1',
+    name: 'First response',
+    description: '',
+    status: 'draft',
+    steps: [{ id: 'call-1', type: 'call', title: 'Call', delayDays: 0 }],
+    exitConditions: { onReply: true, onAppointmentBooked: true, onDealClosed: true, onOptOut: true }
+  });
+  const activate = exchange({
+    method: 'PATCH',
+    pathname: '/api/crm/cadences/cadence-1',
+    body: { status: 'active' }
+  });
+  await handleSalesCadenceRoutes(activate.req, activate.res, {
+    ...ctx, pathname: '/api/crm/cadences/cadence-1', method: 'PATCH',
+    readBody: activate.readBody, sendJson: activate.sendJson
+  });
+  assert.equal(activate.getResult().statusCode, 200);
+  assert.equal(activate.getResult().body.status, 'active');
+
+  const unknown = exchange({
+    method: 'PATCH',
+    pathname: '/api/crm/cadences/missing',
+    body: { status: 'active' }
+  });
+  await handleSalesCadenceRoutes(unknown.req, unknown.res, {
+    ...ctx, pathname: '/api/crm/cadences/missing', method: 'PATCH',
+    readBody: unknown.readBody, sendJson: unknown.sendJson
+  });
+  assert.equal(unknown.getResult().statusCode, 404);
+});

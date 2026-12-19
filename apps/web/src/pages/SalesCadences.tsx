@@ -232,6 +232,22 @@ export default function SalesCadences() {
                         } catch (err: any) { setError(err.message || 'Could not activate cadence.'); }
                       }}>Activate</button>
                     )}
+                    {cadence.status === 'active' && (
+                      <button className="btn btn--sm" onClick={async () => {
+                        try {
+                          await request(`/api/crm/cadences/${cadence.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'paused' }) });
+                          await refresh();
+                        } catch (err: any) { setError(err.message || 'Could not pause cadence.'); }
+                      }}>Pause</button>
+                    )}
+                    {cadence.status === 'paused' && (
+                      <button className="btn btn--sm" onClick={async () => {
+                        try {
+                          await request(`/api/crm/cadences/${cadence.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'active' }) });
+                          await refresh();
+                        } catch (err: any) { setError(err.message || 'Could not resume cadence.'); }
+                      }}>Resume</button>
+                    )}
                     <button className="btn btn--sm btn--primary" disabled={cadence.status !== 'active'} onClick={() => { setContactId(''); setEnrollCadence(cadence); }}>
                       Enrol contact
                     </button>

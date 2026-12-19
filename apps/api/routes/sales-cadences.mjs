@@ -134,6 +134,52 @@ export async function handleSalesCadenceRoutes(req, res, ctx) {
     return true;
   }
 
+  const cadenceMatch = pathname.match(/^\/api\/crm\/cadences\/([^/]+)$/);
+  if (cadenceMatch && method === 'PATCH') {
+    if (!requireScope(actor, 'contacts:write', res, sendJson)) return true;
+    const cadenceId = cadenceMatch[1];
+    const body = await readBody(req);
+    if (pgPool) {
+      try {
+        const updated = await runInTenantTx(pgPool, tenantCtx, tx =>
+          cadencesRepo.updateCadence(tx, cadenceId, body)
+        );
+        if (!updated) {
+          sendJson(res, 404, { error: 'Cadence not found', code: 'CADENCE_NOT_FOUND' });
+          return true;
+        }
+        auditLog?.('crm.sales_cadences.updated', actor, { cadenceId, status: updated.status });
+        broadcast?.('crm.sales_cadences.updated', { cadenceId, status: updated.status });
+        sendJson(res, 200, updated);
+      } catch (err) {
+        sendJson(res, 400, { error: err.message, code: err.code || 'INVALID_CADENCE' });
+      }
+      return true;
+    }
+    const existing = tenantRecord(state.records?.salesCadences, cadenceId, agencyId, locationId);
+    if (!existing) {
+      sendJson(res, 404, { error: 'Cadence not found', code: 'CADENCE_NOT_FOUND' });
+      return true;
+    }
+    try {
+      const updated = normalizeSalesCadence({
+        name: body.name ?? existing.name,
+        description: body.description ?? existing.description,
+        status: body.status ?? existing.status,
+        steps: body.steps ?? existing.steps,
+        exitConditions: body.exitConditions ?? existing.exitConditions
+      });
+      Object.assign(existing, updated, { updatedAt: new Date().toISOString() });
+      await saveState?.();
+      auditLog?.('crm.sales_cadences.updated', actor, { cadenceId, status: existing.status });
+      broadcast?.('crm.sales_cadences.updated', { cadenceId, status: existing.status });
+      sendJson(res, 200, existing);
+    } catch (err) {
+      sendJson(res, 400, { error: err.message, code: err.code || 'INVALID_CADENCE' });
+    }
+    return true;
+  }
+
   const enrollmentListPath = pathname === '/api/crm/cadences/enrollments';
   if (enrollmentListPath && method === 'GET') {
     if (!requireScope(actor, 'contacts:read', res, sendJson)) return true;
