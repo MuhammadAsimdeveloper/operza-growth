@@ -74,6 +74,9 @@ import { handleConversationsRoutes, recordInboundOptOut } from './routes/convers
 import { handleFormsRoutes } from './routes/forms.mjs';
 import { handleTasksRoutes } from './routes/tasks.mjs';
 import { handleSalesCadenceRoutes } from './routes/sales-cadences.mjs';
+import { createSalesCadencesRepository } from '../../packages/db/lib/sales-cadences-repository.mjs';
+import { stopSalesCadencesInMemory } from '../../packages/platform-core/src/sales-cadences.mjs';
+import { runInTenantTx } from '../../packages/db/lib/tenant-tx.mjs';
 import { handleReviewsRoutes } from './routes/reviews.mjs';
 import { parseAndValidateCsvImport, exportContactsToCsv } from '../../packages/platform-core/src/csv-transfer.mjs';
 import { createSmartListView, matchesSmartListView, filterSmartListRecords, generateSmartListSql } from '../../packages/platform-core/src/crm-views-store.mjs';
@@ -97,6 +100,7 @@ let outlookOAuthService = null;
 const memoryOutboxRepo = createMemoryOutboxRepository();
 let pgOutboxRepo = null;
 const getOutboxRepo = () => pgOutboxRepo || memoryOutboxRepo;
+const salesCadencesRepo = createSalesCadencesRepository();
 const billingLedgerStore = createBillingLedgerStore({ defaultCreditBalance: 10000 });
 const immutableAuditStore = createImmutableAuditStore();
 const defaultLLMRuntime = createDefaultLLMRuntime({
@@ -4093,7 +4097,8 @@ const server = createServer(async (req, res) => {
           await saveState();
 
           const normalizedKeyword = textBody.trim().toUpperCase();
-          if (['STOP', 'STOPALL', 'UNSUBSCRIBE', 'CANCEL', 'END', 'QUIT'].includes(normalizedKeyword)) {
+          const isOptOut = ['STOP', 'STOPALL', 'UNSUBSCRIBE', 'CANCEL', 'END', 'QUIT'].includes(normalizedKeyword);
+          if (isOptOut) {
             await recordInboundOptOut({
               pgPool,
               state,
@@ -4103,6 +4108,18 @@ const server = createServer(async (req, res) => {
               channel: 'sms',
               proofRef: normalizedKeyword,
               randomUUID
+            });
+            await saveState();
+          }
+          const cadenceExitEvent = isOptOut ? 'opt_out' : 'contact_replied';
+          if (pgPool) {
+            await runInTenantTx(pgPool, {
+              agencyId: contact.agencyId, locationId: contact.locationId, actorId: 'twilio_webhook'
+            }, tx => salesCadencesRepo.stopActiveForContact(tx, contact.id, cadenceExitEvent, 'twilio_webhook'));
+          } else {
+            stopSalesCadencesInMemory(state, {
+              agencyId: contact.agencyId, locationId: contact.locationId,
+              contactId: contact.id, eventType: cadenceExitEvent, actorId: 'twilio_webhook'
             });
             await saveState();
           }
