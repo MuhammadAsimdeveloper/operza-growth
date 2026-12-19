@@ -422,6 +422,15 @@ export interface WorkflowStepConfig {
   rule?: ConditionRule;
   /** Zapier hook target. */
   hookUrl?: string;
+  /** Tenant-owned integration connection ID used by an approved provider action. */
+  connectionId?: string;
+  /** Provider action (HubSpot contact upsert or lookup). */
+  action?: 'upsert_contact' | 'find_contact';
+  email?: string;
+  firstName?: string;
+  lastName?: string;
+  phone?: string;
+  company?: string;
   /** Batch size for loop_items. */
   batchSize?: number;
   /** Items expression or variable name for loop. */
@@ -467,6 +476,7 @@ export interface WorkflowAction {
     | 'lead_score'
     | 'internal_notification'
     | 'zapier'
+    | 'hubspot_contact_sync'
     | 'error_trigger';
   label: string;
   /** Delay for wait steps, in hours. Ignored by every other kind. */
