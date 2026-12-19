@@ -612,7 +612,7 @@ export default function Developers() {
               </div>
 
               <div className="field">
-                <label>Permission Scopes</label>
+                <label>Permission Scopes (up to 27)</label>
                 <div className="grid grid--2" style={{ gap: 8, marginTop: 4 }}>
                   {AVAILABLE_SCOPES.map((scope) => {
                     const checked = keyScopes.includes(scope);
