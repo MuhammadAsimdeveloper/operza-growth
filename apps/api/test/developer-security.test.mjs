@@ -49,7 +49,7 @@ test('API key route classification is explicit and fails closed for unknown API 
   assert.equal(getApiKeyScopeRequirement('GET', '/api/crm/contacts').requiredScope, 'contacts:read');
   assert.equal(getApiKeyScopeRequirement('POST', '/api/crm/contacts').requiredScope, 'contacts:write');
   assert.equal(getApiKeyScopeRequirement('GET', '/api/workflows').requiredScope, 'workflows:read');
-  assert.equal(getApiKeyScopeRequirement('GET', '/api/workflows/runway').denied, true);
+  assert.equal(getApiKeyScopeRequirement('GET', '/api/workflows-admin').denied, true);
   assert.equal(getApiKeyScopeRequirement('POST', '/api/workflows/flow-1/trigger').requiredScope, 'workflows:trigger');
   assert.equal(getApiKeyScopeRequirement('POST', '/api/workflows/flow-1/run').requiredScope, 'workflows:trigger');
   assert.equal(getApiKeyScopeRequirement('POST', '/api/workflows/flow-1/run').alternatives.includes('workflows:execute'), true);
