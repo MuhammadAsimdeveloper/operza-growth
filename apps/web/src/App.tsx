@@ -45,6 +45,7 @@ const Contacts = lazy(() => import('./pages/Contacts'));
 const ContactDetail = lazy(() => import('./pages/ContactDetail'));
 const Tasks = lazy(() => import('./pages/Tasks'));
 const Opportunities = lazy(() => import('./pages/Opportunities'));
+const SalesCadences = lazy(() => import('./pages/SalesCadences'));
 const Reputation = lazy(() => import('./pages/Reputation'));
 const SmartLists = lazy(() => import('./pages/SmartLists'));
 const Payments = lazy(() => import('./pages/Payments'));
@@ -175,6 +176,7 @@ export default function App() {
           <Route path="contacts/:id" element={<ContactDetail />} />
           <Route path="tasks" element={<Tasks />} />
           <Route path="opportunities" element={<Opportunities />} />
+          <Route path="sales-cadences" element={<SalesCadences />} />
           <Route path="reputation" element={<Reputation />} />
           <Route path="smart-lists" element={<SmartLists />} />
           <Route path="payments" element={<Payments />} />

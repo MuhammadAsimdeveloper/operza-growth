@@ -88,6 +88,7 @@ function Sidebar({
       items: [
         { to: '/contacts', label: 'Contacts & Leads', icon: 'users' },
         { to: '/opportunities', label: 'Opportunities & Kanban', icon: 'kanban' },
+        { to: '/sales-cadences', label: 'Sales Cadences', icon: 'calendar' },
         { to: '/phone', label: 'Phone System & Softphone', icon: 'phone' },
         { to: '/calendars', label: 'Calendars & Booking', icon: 'calendar' },
         { to: '/tasks', label: 'Tasks & Follow-ups', icon: 'task' },
