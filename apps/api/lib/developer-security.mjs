@@ -30,8 +30,8 @@ function invalidScopes(message) {
 }
 
 export function normalizeApiKeyScopes(scopes) {
-  if (!Array.isArray(scopes) || scopes.length === 0 || scopes.length > 20) {
-    throw invalidScopes('At least one and no more than 20 API-key scopes are required');
+  if (!Array.isArray(scopes) || scopes.length === 0 || scopes.length > API_KEY_SCOPES.length) {
+    throw invalidScopes(`At least one and no more than ${API_KEY_SCOPES.length} API-key scopes are required`);
   }
 
   const normalized = [];
