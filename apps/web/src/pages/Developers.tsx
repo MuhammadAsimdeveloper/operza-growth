@@ -17,7 +17,7 @@ interface WebhookSub {
   id: string;
   url: string;
   events: string[];
-  secret: string;
+  secret?: string;
   status: string;
   createdAt: string;
 }
@@ -36,10 +36,40 @@ interface WebhookDelivery {
 const AVAILABLE_SCOPES = [
   'contacts:read',
   'contacts:write',
-  'opportunities:manage',
+  'opportunities:read',
+  'opportunities:write',
+  'calendars:read',
+  'calendars:write',
+  'scheduling:read',
+  'scheduling:write',
+  'appointments:read',
+  'appointments:write',
+  'pipelines:read',
+  'pipelines:write',
+  'funnels:read',
+  'funnels:write',
+  'websites:read',
+  'websites:write',
+  'orders:read',
+  'orders:write',
+  'invoices:read',
+  'invoices:write',
+  'payments:read',
+  'payments:write',
+  'workflows:read',
+  'workflows:write',
   'workflows:trigger',
-  'invoices:manage',
   'forms:read',
+  'forms:write',
+  'tasks:read',
+  'tasks:write',
+  'workflows:execute',
+  'communications:dispatch',
+  'notifications:read',
+  'notifications:write',
+  'calls:read',
+  'webhooks:read',
+  'webhooks:manage',
 ];
 
 const AVAILABLE_EVENTS = [
@@ -56,6 +86,7 @@ export default function Developers() {
   const [keys, setKeys] = useState<ApiKey[]>([]);
   const [webhooks, setWebhooks] = useState<WebhookSub[]>([]);
   const [deliveries, setDeliveries] = useState<WebhookDelivery[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // Key creation state
   const [newKeyOpen, setNewKeyOpen] = useState(false);
@@ -69,6 +100,9 @@ export default function Developers() {
   const [newWebhookOpen, setNewWebhookOpen] = useState(false);
   const [webhookUrl, setWebhookUrl] = useState('');
   const [webhookEvents, setWebhookEvents] = useState<string[]>(['contact.created', 'opportunity.stage_changed']);
+  const [webhookError, setWebhookError] = useState<string | null>(null);
+  const [createdWebhookSecret, setCreatedWebhookSecret] = useState<string | null>(null);
+  const [copiedWebhookSecret, setCopiedWebhookSecret] = useState(false);
   const [selectedPayload, setSelectedPayload] = useState<any | null>(null);
 
   // Ping test feedback
@@ -83,30 +117,17 @@ export default function Developers() {
     ])
       .then(([kRes, wRes, dRes]) => {
         if (!active) return;
-        if (kRes?.keys) setKeys(kRes.keys);
-        if (wRes?.webhooks) setWebhooks(wRes.webhooks);
-        if (dRes?.deliveries) setDeliveries(dRes.deliveries);
+        setLoadError(null);
+        setKeys(kRes?.keys ?? []);
+        setWebhooks(wRes?.webhooks ?? []);
+        setDeliveries(dRes?.deliveries ?? []);
       })
       .catch(() => {
-        setKeys([
-          {
-            id: 'key_live_01',
-            label: 'Zapier Production Bridge',
-            maskedKey: 'op_live_3821...9f82',
-            scopes: ['contacts:read', 'contacts:write', 'workflows:trigger'],
-            createdAt: new Date().toISOString(),
-          },
-        ]);
-        setWebhooks([
-          {
-            id: 'wh_01',
-            url: 'https://hooks.zapier.com/hooks/catch/19828/operza',
-            events: ['contact.created', 'form.submitted'],
-            secret: 'whsec_98f8219482810a01948194',
-            status: 'active',
-            createdAt: new Date().toISOString(),
-          },
-        ]);
+        if (!active) return;
+        setKeys([]);
+        setWebhooks([]);
+        setDeliveries([]);
+        setLoadError('Developer Hub data could not be loaded. Check your session and permissions, then retry.');
       });
     return () => {
       active = false;
@@ -143,19 +164,28 @@ export default function Developers() {
   };
 
   const handleCreateWebhook = async () => {
-    if (!webhookUrl.trim() || !webhookUrl.startsWith('http')) return;
+    const targetUrl = webhookUrl.trim();
+    if (!/^https:\/\//i.test(targetUrl)) {
+      setWebhookError('Webhook destinations must use HTTPS.');
+      return;
+    }
+    setWebhookError(null);
     try {
       const res = await api.developers.createWebhook({
-        url: webhookUrl.trim(),
+        url: targetUrl,
         events: webhookEvents,
       });
       if (res?.webhook) {
         setWebhooks((prev) => [res.webhook, ...prev]);
+        setCreatedWebhookSecret(res.webhook.secret || null);
+        setCopiedWebhookSecret(false);
         setNewWebhookOpen(false);
         setWebhookUrl('');
+        setWebhookError(null);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to register webhook endpoint:', err);
+      setWebhookError(err?.message || 'Failed to register webhook. Verify the HTTPS destination and try again.');
     }
   };
 
@@ -195,12 +225,58 @@ export default function Developers() {
               <Icon name="plus" size={13} /> Generate API Key
             </button>
           ) : (
-            <button className="atlas-quick-action-button" onClick={() => setNewWebhookOpen(true)}>
+            <button className="atlas-quick-action-button" onClick={() => { setNewWebhookOpen(true); setWebhookError(null); }}>
               <Icon name="plus" size={13} /> Add Webhook Endpoint
             </button>
           )}
         </div>
       </header>
+
+      {loadError && (
+        <div role="alert" className="notice notice--error" style={{ marginBottom: 16 }}>
+          {loadError}
+        </div>
+      )}
+
+      {createdWebhookSecret && (
+        <div role="status" className="notice notice--success" style={{ marginBottom: 16 }}>
+          <strong>Webhook registered. Copy this signing secret now.</strong>
+          <p style={{ margin: '6px 0 10px', fontSize: 12.5 }}>
+            The full secret is shown only once. It will not be available again after you dismiss this message or reload the page.
+          </p>
+          {webhookError && <p role="alert" style={{ color: 'var(--red, #b91c1c)', fontSize: 12.5 }}>{webhookError}</p>}
+          <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+            <input
+              className="input"
+              aria-label="New webhook signing secret"
+              readOnly
+              value={createdWebhookSecret}
+              style={{ fontFamily: 'var(--font-mono)', fontSize: 12, flex: 1 }}
+            />
+            <button
+              type="button"
+              className="btn btn--sm"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(createdWebhookSecret);
+                  setCopiedWebhookSecret(true);
+                } catch {
+                  setWebhookError('Clipboard access was unavailable. Select and copy the signing secret manually.');
+                }
+              }}
+            >
+              <Icon name="copy" size={13} /> {copiedWebhookSecret ? 'Copied!' : 'Copy secret'}
+            </button>
+            <button
+              type="button"
+              className="btn btn--sm"
+              onClick={() => { setCreatedWebhookSecret(null); setCopiedWebhookSecret(false); setWebhookError(null); }}
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       <section className="atlas-hero">
         <div className="atlas-eyebrow">DEVELOPER APIS &amp; WEBHOOKS</div>
@@ -373,7 +449,7 @@ export default function Developers() {
                           <StatusBadge status={w.status} />
                         </td>
                         <td style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--text-3)' }}>
-                          {w.secret.slice(0, 10)}...
+                          {w.secret ? `${w.secret.slice(0, 10)}...` : 'Shown once on creation'}
                         </td>
                         <td>
                           <div className="row" style={{ gap: 4 }}>
@@ -545,7 +621,7 @@ export default function Developers() {
               </div>
 
               <div className="field">
-                <label>Permission Scopes</label>
+                <label>Permission Scopes (up to 36)</label>
                 <div className="grid grid--2" style={{ gap: 8, marginTop: 4 }}>
                   {AVAILABLE_SCOPES.map((scope) => {
                     const checked = keyScopes.includes(scope);
@@ -566,8 +642,11 @@ export default function Developers() {
                           onChange={() => {
                             if (checked) {
                               setKeyScopes(keyScopes.filter((s) => s !== scope));
-                            } else {
+                            } else if (keyScopes.length < 36) {
                               setKeyScopes([...keyScopes, scope]);
+                              setKeyError(null);
+                            } else {
+                              setKeyError('An API key can have no more than 36 scopes.');
                             }
                           }}
                         />
@@ -595,7 +674,7 @@ export default function Developers() {
               <button
                 className="btn btn--primary"
                 onClick={handleCreateWebhook}
-                disabled={!webhookUrl.trim() || !webhookUrl.startsWith('http')}
+                disabled={!webhookUrl.trim() || !/^https:\/\//i.test(webhookUrl.trim())}
               >
                 Register endpoint
               </button>
@@ -604,7 +683,7 @@ export default function Developers() {
         >
           <div className="stack" style={{ gap: 12 }}>
             <div className="field">
-              <label htmlFor="wh-url">Target Endpoint URL</label>
+              <label htmlFor="wh-url">Target Endpoint URL (HTTPS only)</label>
               <input
                 id="wh-url"
                 className="input"
@@ -614,6 +693,7 @@ export default function Developers() {
                 onChange={(e) => setWebhookUrl(e.target.value)}
                 style={{ fontFamily: 'var(--font-mono)' }}
               />
+              {webhookError && <p role="alert" style={{ color: 'var(--red, #b91c1c)', fontSize: 12.5 }}>{webhookError}</p>}
             </div>
 
             <div className="field">

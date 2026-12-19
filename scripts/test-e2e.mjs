@@ -2100,6 +2100,21 @@ async function runTests() {
     const testKeyId = createKeyRes.data.key.id;
     const testSecretToken = createKeyRes.data.key.secretToken;
 
+    const wildcardKeyRes = await request('/api/developers/keys', {
+      method: 'POST',
+      body: JSON.stringify({ label: 'Wildcard Must Be Rejected', scopes: ['*'] })
+    });
+    if (wildcardKeyRes.status !== 400 || wildcardKeyRes.data.code !== 'INVALID_API_KEY_SCOPES') {
+      throw new Error('Wildcard API-key scopes must be rejected by the server');
+    }
+
+    const apiKeyDeveloperHubRes = await fetch('http://localhost:4005/api/developers/keys', {
+      headers: { Authorization: `Bearer ${testSecretToken}` }
+    });
+    if (apiKeyDeveloperHubRes.status !== 403) {
+      throw new Error('Developer API keys must not manage or enumerate other API keys');
+    }
+
     // Verify Bearer API Key authentication over HTTP
     const apiKeyContactsRes = await fetch('http://localhost:4005/api/crm/contacts', {
       headers: { Authorization: `Bearer ${testSecretToken}` }
@@ -2107,6 +2122,20 @@ async function runTests() {
     console.log(`Bearer API Key Auth Status: ${apiKeyContactsRes.status}`);
     if (apiKeyContactsRes.status !== 200) {
       throw new Error(`Bearer API key authorization failed: expected 200, got ${apiKeyContactsRes.status}`);
+    }
+
+    const apiKeyZapierContactsRes = await fetch('http://localhost:4005/api/v1/zapier/polls/contact.created', {
+      headers: { Authorization: `Bearer ${testSecretToken}` }
+    });
+    if (apiKeyZapierContactsRes.status !== 200) {
+      throw new Error(`Contacts-scoped API key should pass Zapier contact polling, got ${apiKeyZapierContactsRes.status}`);
+    }
+
+    const apiKeyZapierPaymentsRes = await fetch('http://localhost:4005/api/v1/zapier/polls/payment.received', {
+      headers: { Authorization: `Bearer ${testSecretToken}` }
+    });
+    if (apiKeyZapierPaymentsRes.status !== 403) {
+      throw new Error(`Contacts-only API key must be denied Zapier payment polling, got ${apiKeyZapierPaymentsRes.status}`);
     }
 
     // Verify scoped authorization enforcement: Read-only key cannot mutate contacts
@@ -2134,7 +2163,15 @@ async function runTests() {
     }
     await request(`/api/developers/keys/${readOnlyId}`, { method: 'DELETE' });
 
-    // Register webhook endpoint
+    const rejectedHttpWebhookRes = await request('/api/developers/webhooks', {
+      method: 'POST',
+      body: JSON.stringify({ url: 'http://127.0.0.1:4005/internal', events: ['contact.created'] })
+    });
+    if (rejectedHttpWebhookRes.status !== 400) {
+      throw new Error('HTTP/private-network webhook targets must be rejected');
+    }
+
+    // Register isolated test fixture; test mode records a simulation without outbound network access.
     const registerWebhookRes = await request('/api/developers/webhooks', {
       method: 'POST',
       body: JSON.stringify({
@@ -2147,12 +2184,25 @@ async function runTests() {
       throw new Error(`Failed to register webhook: ${JSON.stringify(registerWebhookRes.data)}`);
     }
     const testWebhookId = registerWebhookRes.data.webhook.id;
+    if (!registerWebhookRes.data.webhook.secret) {
+      throw new Error('Webhook signing secret must be returned once at creation');
+    }
+
+    const publicWebhooksRes = await request('/api/developers/webhooks');
+    const publicWebhook = publicWebhooksRes.data.webhooks?.find(webhook => webhook.id === testWebhookId);
+    if (publicWebhooksRes.status !== 200 || !publicWebhook || Object.hasOwn(publicWebhook, 'secret')) {
+      throw new Error('Webhook list responses must omit signing secrets');
+    }
 
     // Test ping delivery
     const testWebhookPingRes = await request(`/api/developers/webhooks/${testWebhookId}/test`, { method: 'POST' });
     console.log(`Webhook Ping Status: ${testWebhookPingRes.status}`, `Delivery Status: ${testWebhookPingRes.data.delivery?.status}`, `Latency: ${testWebhookPingRes.data.delivery?.durationMs}ms`);
-    if (testWebhookPingRes.status !== 200 || testWebhookPingRes.data.delivery?.status !== 200) {
-      throw new Error(`Webhook ping delivery failed: ${JSON.stringify(testWebhookPingRes.data)}`);
+    if (
+      testWebhookPingRes.status !== 200 ||
+      testWebhookPingRes.data.delivery?.status !== 0 ||
+      testWebhookPingRes.data.delivery?.mode !== 'simulation'
+    ) {
+      throw new Error(`Expected an explicitly-labelled no-network test simulation: ${JSON.stringify(testWebhookPingRes.data)}`);
     }
 
     // Inspect delivery ledger

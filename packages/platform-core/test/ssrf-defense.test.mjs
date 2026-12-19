@@ -30,6 +30,22 @@ test('isPrivateIpAddress: identifies and blocks RFC 1918, loopbacks, link-local,
   assert.equal(isPrivateIpAddress('fe80::1'), true);
   assert.equal(isPrivateIpAddress('fc00::1'), true);
   assert.equal(isPrivateIpAddress('fd12:3456:789a:1::1'), true);
+  // IPv4-mapped IPv6 addresses must not bypass private IPv4 checks.
+  assert.equal(isPrivateIpAddress('::ffff:127.0.0.1'), true);
+  assert.equal(isPrivateIpAddress('::ffff:7f00:1'), true);
+  assert.equal(isPrivateIpAddress('0:0:0:0:0:ffff:7f00:1'), true);
+
+  // IANA special-purpose IPv4 blocks and transition/documentation IPv6 prefixes.
+  assert.equal(isPrivateIpAddress('192.0.0.1'), true);
+  assert.equal(isPrivateIpAddress('192.88.99.1'), true);
+  assert.equal(isPrivateIpAddress('198.18.0.1'), true);
+  assert.equal(isPrivateIpAddress('198.19.255.254'), true);
+  assert.equal(isPrivateIpAddress('255.255.255.255'), true);
+  assert.equal(isPrivateIpAddress('64:ff9b::7f00:1'), true);
+  assert.equal(isPrivateIpAddress('2001:0::1'), true);
+  assert.equal(isPrivateIpAddress('2001:db8::1'), true);
+  assert.equal(isPrivateIpAddress('2002:7f00:1::1'), true);
+  assert.equal(isPrivateIpAddress('3fff::1'), true);
 
   // Public IP addresses (should return false)
   assert.equal(isPrivateIpAddress('8.8.8.8'), false);

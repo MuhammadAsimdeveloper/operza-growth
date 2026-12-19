@@ -80,6 +80,15 @@ import { createDefaultLLMRuntime } from '../../packages/platform-core/src/llm-ru
 import { MultiAgentOrchestrator, AGENT_ROLES, OPERZA_KNOWLEDGE_BASE, MULTILINGUAL_GUIDELINES } from '../../packages/platform-core/src/multi-agent/index.mjs';
 import { CopilotService, RAGEngine, resolveAIProvider, COPILOT_TOOLS } from '../../packages/platform-core/src/copilot/index.mjs';
 import QRCode from 'qrcode';
+import {
+  normalizeApiKeyScopes,
+  hasApiKeyScope,
+  getApiKeyScopeRequirement,
+  canManageDeveloperHub,
+  toPublicWebhookSubscription,
+  validateWebhookTarget,
+  postSafeWebhookJson
+} from './lib/developer-security.mjs';
 
 let secretResolver = null;
 let providerAdapterRegistry = createProviderAdapterRegistry();
@@ -1373,15 +1382,6 @@ function checkApiKeyRateLimit(keyId, limit = 120) {
   return true;
 }
 
-function checkApiKeyScope(actor, requiredScope) {
-  if (!actor || !actor.apiKey) return true;
-  const scopes = actor.scopes || [];
-  if (scopes.includes('*') || scopes.includes('all')) return true;
-  if (scopes.includes(requiredScope)) return true;
-  const [family] = requiredScope.split(':');
-  if (scopes.includes(`${family}:*`)) return true;
-  return false;
-}
 
 async function getActor(req) {
   let token = cookieValue(req.headers.cookie, cookieSession);
@@ -1443,6 +1443,7 @@ async function getActor(req) {
       activeLocation,
       csrfHash: null,
       isBearer: true,
+      isApiKey: true,
       apiKey,
       scopes: apiKey.scopes || []
     };
@@ -2181,39 +2182,43 @@ async function executeWorkflowInstance({
           const rawUrl = stepNode.config?.webhookUrl || stepNode.config?.targetUrl || stepNode.config?.url || stepNode.config?.hookUrl;
           if (process.env.NODE_ENV === 'test' && rawUrl && (rawUrl.includes('999999') || rawUrl.includes('test'))) {
             return {
-              dispatched: true,
-              httpStatus: 200,
-              zapierStatus: 'dispatched',
+              simulated: true,
+              mode: 'simulation',
+              sideEffectsDisabled: true,
+              httpStatus: 0,
+              reason: 'TEST_ONLY_SIMULATION',
               targetUrl: rawUrl
             };
           }
-          const res = await fetch(rawUrl, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-Operza-Signature': `sha256=${idempotencyKey}`,
-              'X-Operza-Execution-Id': execution.id || ''
-            },
-            body: JSON.stringify({
+          const res = await postSafeWebhookJson(
+            rawUrl,
+            {
               event: stepNode.config?.eventName || 'workflow.action',
               executionId: execution.id,
               workflowId: execution.workflowId,
               timestamp: new Date().toISOString(),
               data: stepNode.config?.payload || triggerContext
-            })
-          });
-          if (!res.ok) {
-            throw Object.assign(new Error(`Zapier rejected webhook dispatch with HTTP ${res.status}`), {
+            },
+            {
+              'X-Operza-Signature': `sha256=${idempotencyKey}`,
+              'X-Operza-Execution-Id': execution.id || ''
+            }
+          );
+          if (res.statusCode < 200 || res.statusCode >= 300) {
+            throw Object.assign(new Error(`Zapier rejected webhook dispatch with HTTP ${res.statusCode}`), {
               code: 'ZAPIER_DISPATCH_REJECTED'
             });
           }
           return {
             dispatched: true,
-            httpStatus: res.status,
+            httpStatus: res.statusCode,
             zapierStatus: 'dispatched'
           };
         }
-        return { dispatched: true };
+        throw Object.assign(
+          new Error(`No trusted provider adapter is configured for ${invocation.providerKey || 'this action'}`),
+          { code: 'PROVIDER_ADAPTER_UNAVAILABLE' }
+        );
       },
       variables: execution.variables
     });
@@ -4872,9 +4877,15 @@ const server = createServer(async (req, res) => {
     // ═════════════════════════════════════════════════════════════
     const actor = await getActor(req);
     if (!actor) return sendJson(res, 401, { error: 'Authentication required' });
+    if (pathname.startsWith('/api/developers/') && !canManageDeveloperHub(actor)) {
+      return sendJson(res, 403, {
+        error: 'Developer Hub management requires an active human owner or admin session',
+        code: 'DEVELOPER_HUB_FORBIDDEN'
+      });
+    }
     const { agency, activeLocation } = actor;
 
-    // ─── API Key Rate Limit & Scope Enforcement ───────────────────
+    // ─── API Key Rate Limit & Fail-Closed Scope Enforcement ───────
     if (actor.apiKey) {
       if (req.rateLimitExceeded) {
         return sendJson(res, 429, {
@@ -4882,93 +4893,27 @@ const server = createServer(async (req, res) => {
           code: 'RATE_LIMIT_EXCEEDED'
         });
       }
-      if (pathname.startsWith('/api/crm/contacts') || pathname.startsWith('/api/contacts')) {
-        const requiredScope = (method === 'GET' || method === 'HEAD') ? 'contacts:read' : 'contacts:write';
-        if (!checkApiKeyScope(actor, requiredScope)) {
-          return sendJson(res, 403, {
-            error: `Insufficient API key scope. Required: '${requiredScope}'`,
-            code: 'INSUFFICIENT_SCOPES',
-            requiredScope
-          });
-        }
+
+      const scopeRequirement = getApiKeyScopeRequirement(method, pathname);
+      if (scopeRequirement?.denied) {
+        return sendJson(res, 403, {
+          error: 'This API route is not available to developer API keys',
+          code: scopeRequirement.reason || 'UNKNOWN_OR_UNSCOPED_API_ROUTE'
+        });
       }
-      if (pathname.startsWith('/api/crm/opportunities') || pathname.startsWith('/api/opportunities')) {
-        const requiredScope = (method === 'GET' || method === 'HEAD') ? 'opportunities:read' : 'opportunities:write';
-        if (!checkApiKeyScope(actor, requiredScope)) {
-          return sendJson(res, 403, {
-            error: `Insufficient API key scope. Required: '${requiredScope}'`,
-            code: 'INSUFFICIENT_SCOPES',
-            requiredScope
-          });
-        }
+      if (scopeRequirement?.requiredScope && !hasApiKeyScope(
+        actor,
+        scopeRequirement.requiredScope,
+        scopeRequirement.alternatives || []
+      )) {
+        return sendJson(res, 403, {
+          error: `Insufficient API key scope. Required: '${scopeRequirement.requiredScope}'`,
+          code: 'INSUFFICIENT_SCOPES',
+          requiredScope: scopeRequirement.requiredScope,
+          alternativeScopes: scopeRequirement.alternatives || []
+        });
       }
-      if (pathname.startsWith('/api/crm/calendars') || (pathname.startsWith('/api/calendars') && !pathname.startsWith('/api/calendars/public') && !pathname.startsWith('/api/calendars/book'))) {
-        const requiredScope = (method === 'GET' || method === 'HEAD') ? 'calendars:read' : 'calendars:write';
-        if (!checkApiKeyScope(actor, requiredScope) && !checkApiKeyScope(actor, (method === 'GET' || method === 'HEAD') ? 'scheduling:read' : 'scheduling:write')) {
-          return sendJson(res, 403, {
-            error: `Insufficient API key scope. Required: '${requiredScope}'`,
-            code: 'INSUFFICIENT_SCOPES',
-            requiredScope
-          });
-        }
-      }
-      if (pathname.startsWith('/api/crm/appointments') || pathname.startsWith('/api/appointments')) {
-        const requiredScope = (method === 'GET' || method === 'HEAD') ? 'appointments:read' : 'appointments:write';
-        if (!checkApiKeyScope(actor, requiredScope) && !checkApiKeyScope(actor, (method === 'GET' || method === 'HEAD') ? 'scheduling:read' : 'scheduling:write')) {
-          return sendJson(res, 403, {
-            error: `Insufficient API key scope. Required: '${requiredScope}'`,
-            code: 'INSUFFICIENT_SCOPES',
-            requiredScope
-          });
-        }
-      }
-      if (pathname.startsWith('/api/crm/pipelines') || pathname.startsWith('/api/pipelines')) {
-        const requiredScope = (method === 'GET' || method === 'HEAD') ? 'pipelines:read' : 'pipelines:write';
-        if (!checkApiKeyScope(actor, requiredScope) && !checkApiKeyScope(actor, (method === 'GET' || method === 'HEAD') ? 'opportunities:read' : 'opportunities:write')) {
-          return sendJson(res, 403, {
-            error: `Insufficient API key scope. Required: '${requiredScope}'`,
-            code: 'INSUFFICIENT_SCOPES',
-            requiredScope
-          });
-        }
-      }
-      if (pathname.startsWith('/api/crm/websites') || pathname.startsWith('/api/crm/funnels')) {
-        const requiredScope = (method === 'GET' || method === 'HEAD') ? 'funnels:read' : 'funnels:write';
-        if (!checkApiKeyScope(actor, requiredScope) && !checkApiKeyScope(actor, (method === 'GET' || method === 'HEAD') ? 'websites:read' : 'websites:write')) {
-          return sendJson(res, 403, {
-            error: `Insufficient API key scope. Required: '${requiredScope}'`,
-            code: 'INSUFFICIENT_SCOPES',
-            requiredScope
-          });
-        }
-      }
-      if (pathname.startsWith('/api/crm/orders') || pathname.startsWith('/api/orders')) {
-        const requiredScope = (method === 'GET' || method === 'HEAD') ? 'orders:read' : 'orders:write';
-        if (!checkApiKeyScope(actor, requiredScope) && !checkApiKeyScope(actor, (method === 'GET' || method === 'HEAD') ? 'payments:read' : 'payments:write')) {
-          return sendJson(res, 403, { error: `Insufficient API key scope. Required: '${requiredScope}'`, code: 'INSUFFICIENT_SCOPES', requiredScope });
-        }
-      }
-      if (pathname.startsWith('/api/crm/invoices') || pathname.startsWith('/api/invoices')) {
-        const requiredScope = (method === 'GET' || method === 'HEAD') ? 'invoices:read' : 'invoices:write';
-        if (!checkApiKeyScope(actor, requiredScope) && !checkApiKeyScope(actor, (method === 'GET' || method === 'HEAD') ? 'payments:read' : 'payments:write')) {
-          return sendJson(res, 403, { error: `Insufficient API key scope. Required: '${requiredScope}'`, code: 'INSUFFICIENT_SCOPES', requiredScope });
-        }
-      }
-      if (pathname.startsWith('/api/crm/payments') || pathname.startsWith('/api/payments') || pathname.startsWith('/api/ledger/')) {
-        const requiredScope = (method === 'GET' || method === 'HEAD') ? 'payments:read' : 'payments:write';
-        if (!checkApiKeyScope(actor, requiredScope)) {
-          return sendJson(res, 403, { error: `Insufficient API key scope. Required: '${requiredScope}'`, code: 'INSUFFICIENT_SCOPES', requiredScope });
-        }
-      }
-      if (pathname.startsWith('/api/workflows') && method === 'POST') {
-        if (!checkApiKeyScope(actor, 'workflows:trigger') && !checkApiKeyScope(actor, 'workflows:write')) {
-          return sendJson(res, 403, {
-            error: `Insufficient API key scope. Required: 'workflows:trigger'`,
-            code: 'INSUFFICIENT_SCOPES',
-            requiredScope: 'workflows:trigger'
-          });
-        }
-      }
+      // Zapier routes perform their own exact, route-specific scope checks.
     }
 
     // ─── CSRF Validation on mutating requests ─────────────────────
@@ -8265,7 +8210,25 @@ const server = createServer(async (req, res) => {
 
     if (method === 'POST' && pathname === '/api/developers/keys') {
       const body = await readBody(req);
-      const { label = 'Default API Key', scopes = ['contacts:read', 'contacts:write', 'workflows:trigger'] } = body;
+      const label = typeof body.label === 'string' ? body.label.trim() : 'Default API Key';
+      if (!label || label.length > 80) {
+        return sendJson(res, 400, { error: 'API key label must be between 1 and 80 characters', code: 'INVALID_API_KEY_LABEL' });
+      }
+
+      let scopes;
+      try {
+        scopes = normalizeApiKeyScopes(
+          body.scopes === undefined
+            ? ['contacts:read', 'contacts:write', 'workflows:trigger']
+            : body.scopes
+        );
+      } catch (scopeError) {
+        return sendJson(res, 400, {
+          error: scopeError.message || 'Invalid API-key scopes',
+          code: scopeError.code || 'INVALID_API_KEY_SCOPES'
+        });
+      }
+
       const secret = randomBytes(24).toString('hex');
       const secretToken = `op_live_${secret}`;
       const maskedKey = `op_live_${secret.slice(0, 4)}...${secret.slice(-4)}`;
@@ -8274,7 +8237,7 @@ const server = createServer(async (req, res) => {
       const newKey = {
         id: randomUUID(),
         agencyId: agency.id,
-        label: label.trim(),
+        label,
         keyHash: hash(secretToken),
         maskedKey,
         scopes,
@@ -8313,24 +8276,43 @@ const server = createServer(async (req, res) => {
 
     if (method === 'GET' && pathname === '/api/developers/webhooks') {
       state.records.webhookSubscriptions = state.records.webhookSubscriptions || [];
-      const webhooks = state.records.webhookSubscriptions.filter(w => w.agencyId === agency.id);
+      const webhooks = state.records.webhookSubscriptions
+        .filter(w => w.agencyId === agency.id)
+        .map(toPublicWebhookSubscription);
       return sendJson(res, 200, { webhooks });
     }
 
     if (method === 'POST' && pathname === '/api/developers/webhooks') {
       const body = await readBody(req);
-      const { url: targetUrl, events = ['contact.created', 'opportunity.stage_changed', 'form.submitted'], secret = '' } = body;
-      if (!targetUrl || !targetUrl.startsWith('http')) {
-        return sendJson(res, 400, { error: 'A valid http/https webhook URL is required' });
+      const targetUrl = typeof body.url === 'string' ? body.url.trim() : '';
+      const events = Array.isArray(body.events) ? body.events.filter(event => typeof event === 'string') : [
+        'contact.created', 'opportunity.stage_changed', 'form.submitted'
+      ];
+
+      if (!targetUrl) {
+        return sendJson(res, 400, { error: 'A webhook URL is required', code: 'INVALID_WEBHOOK_URL' });
+      }
+
+      const isIsolatedTestFixture = process.env.NODE_ENV === 'test' &&
+        targetUrl === 'https://hooks.operza.io/receive/test-pipe';
+      if (!isIsolatedTestFixture) {
+        try {
+          await validateWebhookTarget(targetUrl);
+        } catch (targetError) {
+          return sendJson(res, 400, {
+            error: 'Webhook destination must be a public HTTPS endpoint',
+            code: targetError.code || 'WEBHOOK_TARGET_REJECTED'
+          });
+        }
       }
 
       state.records.webhookSubscriptions = state.records.webhookSubscriptions || [];
       const newWebhook = {
         id: randomUUID(),
         agencyId: agency.id,
-        url: targetUrl.trim(),
-        events: Array.isArray(events) ? events : ['contact.created'],
-        secret: secret.trim() || `whsec_${randomBytes(16).toString('hex')}`,
+        url: targetUrl,
+        events,
+        secret: `whsec_${randomBytes(32).toString('hex')}`,
         status: 'active',
         createdAt: new Date().toISOString()
       };
@@ -8338,7 +8320,13 @@ const server = createServer(async (req, res) => {
       state.records.webhookSubscriptions.push(newWebhook);
       await saveState();
       auditLog('developer.webhook_created', actor, { webhookId: newWebhook.id, url: newWebhook.url });
-      return sendJson(res, 201, { success: true, webhook: newWebhook });
+      return sendJson(res, 201, {
+        success: true,
+        webhook: {
+          ...toPublicWebhookSubscription(newWebhook),
+          secret: newWebhook.secret
+        }
+      });
     }
 
     if (method === 'DELETE' && pathname.startsWith('/api/developers/webhooks/')) {
@@ -8359,32 +8347,36 @@ const server = createServer(async (req, res) => {
       const webhook = state.records.webhookSubscriptions.find(w => w.id === webhookId && w.agencyId === agency.id);
       if (!webhook) return sendJson(res, 404, { error: 'Webhook not found' });
 
-      let deliveryStatus = 200;
+      let deliveryStatus = 502;
       let error = null;
       const startedAt = Date.now();
+      const isIsolatedTestFixture = process.env.NODE_ENV === 'test' &&
+        webhook.url === 'https://hooks.operza.io/receive/test-pipe';
+      let deliveryMode = 'live';
 
-      // Only attempt live network dispatch if not a mock test pipe URL
-      if (webhook.url && !webhook.url.includes('hooks.operza.io/receive/test-pipe') && !webhook.url.includes('example.com')) {
+      if (isIsolatedTestFixture) {
+        deliveryStatus = 0;
+        deliveryMode = 'simulation';
+        error = 'No outbound network request was made in the isolated test environment.';
+      } else {
         try {
-          const pingRes = await fetch(webhook.url, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'User-Agent': 'Operza-Webhook-Ping/2.0',
-              'X-Operza-Event': 'test.ping'
-            },
-            body: JSON.stringify({
+          const pingRes = await postSafeWebhookJson(
+            webhook.url,
+            {
               event: 'test.ping',
               timestamp: new Date().toISOString(),
               agency: { id: agency.id, name: agency.name },
               data: { ping: 'pong', verified: true }
-            }),
-            signal: AbortSignal.timeout(4000)
-          });
-          deliveryStatus = pingRes.status;
+            },
+            {
+              'User-Agent': 'Operza-Webhook-Ping/2.0',
+              'X-Operza-Event': 'test.ping'
+            }
+          );
+          deliveryStatus = pingRes.statusCode;
         } catch (dispatchErr) {
           deliveryStatus = 502;
-          error = dispatchErr.message;
+          error = dispatchErr.code || 'WEBHOOK_DISPATCH_FAILED';
         }
       }
 
@@ -8397,6 +8389,7 @@ const server = createServer(async (req, res) => {
         url: webhook.url,
         event: 'test.ping',
         status: deliveryStatus,
+        mode: deliveryMode,
         durationMs,
         payload: {
           event: 'test.ping',

@@ -162,12 +162,12 @@ export async function executeStep({
   const ctx = { ...triggerContext, ...variables, variables };
 
   try {
-    if (isDirectNetworkNode(type) && execution?.allowDirectNetwork !== true) {
+    if (isDirectNetworkNode(type)) {
       return {
         status: 'failed',
         nodeId,
         errorCode: 'DIRECT_NETWORK_TARGET_DISABLED',
-        error: 'Direct URL workflow requests are disabled. Use a verified connector-scoped operation instead.'
+        error: 'Direct URL workflow requests are disabled until a tenant-scoped connector and egress boundary are configured.'
       };
     }
 
@@ -206,7 +206,6 @@ export async function executeStep({
       };
     }
     if (actionDefinition?.risk === 'external_side_effect') {
-      const isZapier = type === 'zapier' || type === 'zapier_webhook';
       const effectiveActorId = execution?.actorId || execution?.userId || (execution ? 'system_worker' : null);
       const effectiveProviderStatus = execution?.providerStatuses?.[actionDefinition.providerKey] || 'unconfigured';
       const effectiveConsent = execution?.consent === true;
@@ -261,27 +260,37 @@ export async function executeStep({
           error: 'External action blocked by governance policy (' + decision.code + ').'
         };
       }
-      if (typeof providerExecutor === 'function') {
-        const pResult = await providerExecutor({ invocation, node, context: ctx, idempotencyKey: invocation.actionHash });
-        return {
-          status: 'completed',
-          nodeId,
-          result: {
-            actionId: invocation.actionId,
-            providerKey: invocation.providerKey,
-            dispatch: 'accepted',
-            ...(pResult && typeof pResult === 'object' ? pResult : {})
-          }
-        };
-      }
-      if (!isZapier) {
+      if (typeof providerExecutor !== 'function') {
         return {
           status: 'failed',
           nodeId,
           errorCode: 'PROVIDER_ADAPTER_UNAVAILABLE',
-          error: 'No trusted provider adapter is configured for this action.'
+          error: 'No trusted provider executor is configured for this external action.'
         };
       }
+
+      const pResult = await providerExecutor({
+        invocation,
+        node,
+        context: ctx,
+        idempotencyKey: invocation.actionHash
+      });
+      const simulated = pResult?.simulated === true;
+      return {
+        status: simulated ? 'simulated' : 'completed',
+        nodeId,
+        result: {
+          actionId: invocation.actionId,
+          providerKey: invocation.providerKey,
+          dispatch: simulated ? 'simulated' : 'accepted',
+          ...(simulated ? {
+            mode: 'simulation',
+            sideEffectsDisabled: true,
+            reason: pResult.reason || 'PROVIDER_SIMULATED'
+          } : {}),
+          ...(pResult && typeof pResult === 'object' ? pResult : {})
+        }
+      };
     }
 
     switch (type) {
@@ -385,18 +394,6 @@ export async function executeStep({
         };
       }
 
-      case 'webhook': {
-        const url = renderTemplate(config.url, ctx);
-        assertSafeTargetUrl(url);
-        const method = config.method || 'POST';
-        const response = await fetch(url, {
-          method,
-          headers: { 'Content-Type': 'application/json', ...(config.headers || {}) },
-          body: method !== 'GET' ? JSON.stringify({ triggerContext, executionId: execution.id }) : undefined,
-        });
-        return { status: 'completed', nodeId, result: { httpStatus: response.status } };
-      }
-
       case 'ai_agent':
       case 'copilot': {
         if (!aiHandler) throw new Error('AI Handler not configured');
@@ -453,38 +450,6 @@ export async function executeStep({
             headers
           },
           result: { statusCode, sentResponse: true }
-        };
-      }
-
-      // ---------------------------------------------------------------
-      // NEW — http_request
-      // ---------------------------------------------------------------
-      case 'http_request': {
-        const url = renderTemplate(config.url, ctx);
-        assertSafeTargetUrl(url);
-        const method = (config.method || 'GET').toUpperCase();
-        const headers = { 'Content-Type': 'application/json' };
-        if (config.headers) {
-          for (const [k, v] of Object.entries(config.headers)) {
-            headers[k] = renderTemplate(v, ctx);
-          }
-        }
-        const bodyPayload = method !== 'GET' && config.body
-          ? renderTemplate(typeof config.body === 'string' ? config.body : JSON.stringify(config.body), ctx)
-          : undefined;
-
-        const res = await fetch(url, { method, headers, body: bodyPayload });
-        const contentType = res.headers?.get?.('content-type') || '';
-        let parsed;
-        if (contentType.includes('application/json')) {
-          try { parsed = await res.json(); } catch { parsed = null; }
-        } else {
-          parsed = await res.text();
-        }
-        return {
-          status: 'completed',
-          nodeId,
-          result: { httpStatus: res.status, response: parsed },
         };
       }
 
@@ -674,27 +639,6 @@ export async function executeStep({
           ...(setVar ? { setVariable: setVar } : {}),
           result: { filteredCount: output.length, data: output },
         };
-      }
-
-      // ---------------------------------------------------------------
-      // NEW — slack_notify
-      // ---------------------------------------------------------------
-      case 'slack_notify': {
-        const webhookUrl = renderTemplate(config.webhookUrl, ctx);
-        assertSafeTargetUrl(webhookUrl);
-        const text = renderTemplate(config.message || config.text, ctx);
-        const channel = config.channel ? renderTemplate(config.channel, ctx) : undefined;
-        const payload = { text };
-        if (channel) payload.channel = channel;
-        if (config.username) payload.username = config.username;
-        if (config.icon_emoji) payload.icon_emoji = config.icon_emoji;
-
-        const res = await fetch(webhookUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-        return { status: 'completed', nodeId, result: { httpStatus: res.status, slackText: text } };
       }
 
       // ---------------------------------------------------------------
@@ -1067,81 +1011,6 @@ export async function executeStep({
           await crmActions.sendWhatsApp({ to, message });
         }
         return { status: 'completed', nodeId, result: { sentTo: to, channel: 'whatsapp' } };
-      }
-
-      // ---------------------------------------------------------------
-      // ZAPIER INTEGRATION NODE
-      // ---------------------------------------------------------------
-      case 'zapier':
-      case 'zapier_webhook': {
-        const zapUrl = renderTemplate(config.webhookUrl || config.targetUrl || config.url || config.hookUrl, ctx);
-        if (!zapUrl || !zapUrl.startsWith('https://hooks.zapier.com/')) {
-          if (execution?.mode !== 'dry_run' && execution) {
-            return {
-              status: 'failed',
-              nodeId,
-              errorCode: 'INVALID_ZAPIER_URL',
-              error: 'Target URL must be a valid HTTPS Zapier webhook URL (https://hooks.zapier.com/...)'
-            };
-          }
-        }
-        if (execution?.mode === 'dry_run' || !execution) {
-          return {
-            status: 'simulated',
-            nodeId,
-            result: {
-              mode: 'dry_run',
-              sideEffectsDisabled: true,
-              wouldPostTo: zapUrl || 'https://hooks.zapier.com/hooks/catch/preview/',
-              payloadPreview: config.payload || triggerContext
-            }
-          };
-        }
-        const payload = {
-          event: config.eventName || 'workflow.action',
-          executionId: execution.id,
-          workflowId: execution.workflowId,
-          timestamp: new Date(now).toISOString(),
-          data: config.payload
-            ? (typeof config.payload === 'string' ? JSON.parse(renderTemplate(config.payload, ctx)) : config.payload)
-            : triggerContext
-        };
-        const secretKey = config.signingSecret || execution.agencyId || 'operza_zapier_secret';
-        const signature = createHmac('sha256', secretKey).update(JSON.stringify(payload)).digest('hex');
-        assertSafeTargetUrl(zapUrl);
-        try {
-          const res = await fetch(zapUrl, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-Operza-Signature': `sha256=${signature}`,
-              'X-Operza-Execution-Id': execution.id || ''
-            },
-            body: JSON.stringify(payload)
-          });
-          const isDelivered = res.ok;
-          return {
-            status: isDelivered ? 'completed' : 'failed',
-            nodeId,
-            errorCode: isDelivered ? null : 'ZAPIER_DISPATCH_REJECTED',
-            error: isDelivered ? null : `Zapier rejected webhook dispatch with HTTP ${res.status}`,
-            result: {
-              httpStatus: res.status,
-              zapierStatus: res.ok ? 'dispatched' : 'rejected'
-            }
-          };
-        } catch (fetchErr) {
-          return {
-            status: 'failed',
-            nodeId,
-            errorCode: 'ZAPIER_DISPATCH_FAILED',
-            error: `Zapier webhook dispatch failed: ${fetchErr.message}`,
-            result: {
-              zapierStatus: 'failed',
-              error: fetchErr.message
-            }
-          };
-        }
       }
 
       // ---------------------------------------------------------------
