@@ -16,12 +16,12 @@ import { ContactPreviewModal } from '../components/ContactPreviewModal';
 import type { Contact } from '../lib/types';
 
 const DEFAULT_STAGES = [
-  { id: 'new_lead', name: 'New Lead', color: '#64748b', probability: 10, transitionRules: { requiredFields: [], checklist: [] } },
-  { id: 'contacted', name: 'Contacted', color: '#3b82f6', probability: 20, transitionRules: { requiredFields: [], checklist: [] } },
-  { id: 'qualified', name: 'Qualified', color: '#8b5cf6', probability: 40, transitionRules: { requiredFields: [], checklist: [] } },
-  { id: 'proposal_sent', name: 'Proposal Sent', color: '#f59e0b', probability: 65, transitionRules: { requiredFields: [], checklist: [] } },
-  { id: 'won', name: 'Won', color: '#10b981', probability: 100, transitionRules: { requiredFields: [], checklist: [] } },
-  { id: 'lost', name: 'Lost', color: '#ef4444', probability: 0, transitionRules: { requiredFields: [], checklist: [] } },
+  { id: 'new_lead', name: 'New Lead', color: '#64748b', probability: null, transitionRules: { requiredFields: [], checklist: [] } },
+  { id: 'contacted', name: 'Contacted', color: '#3b82f6', probability: null, transitionRules: { requiredFields: [], checklist: [] } },
+  { id: 'qualified', name: 'Qualified', color: '#8b5cf6', probability: null, transitionRules: { requiredFields: [], checklist: [] } },
+  { id: 'proposal_sent', name: 'Proposal Sent', color: '#f59e0b', probability: null, transitionRules: { requiredFields: [], checklist: [] } },
+  { id: 'won', name: 'Won', color: '#10b981', probability: null, transitionRules: { requiredFields: [], checklist: [] } },
+  { id: 'lost', name: 'Lost', color: '#ef4444', probability: null, transitionRules: { requiredFields: [], checklist: [] } },
 ];
 
 export default function Opportunities() {
@@ -42,13 +42,13 @@ export default function Opportunities() {
         stages: Array.isArray(p.stages) && p.stages.length > 0
           ? p.stages.map((s: any, i: number) =>
               typeof s === 'string'
-                ? { id: s, name: s, color: DEFAULT_STAGES[i % DEFAULT_STAGES.length].color, probability: 100, transitionRules: { requiredFields: [], checklist: [] } }
+                ? { id: s, name: s, color: DEFAULT_STAGES[i % DEFAULT_STAGES.length].color, probability: null, transitionRules: { requiredFields: [], checklist: [] } }
                 : {
                     ...s,
                     id: s.id || s.name,
                     name: s.name,
                     color: s.color || DEFAULT_STAGES[i % DEFAULT_STAGES.length].color,
-                    probability: Math.max(0, Math.min(100, Number(s.probability ?? 100))),
+                    probability: s.probability == null || !Number.isFinite(Number(s.probability)) ? null : Math.max(0, Math.min(100, Number(s.probability))),
                     transitionRules: s.transitionRules || { requiredFields: [], checklist: [] },
                   },
             )
@@ -102,7 +102,7 @@ export default function Opportunities() {
   const totalOpen = openDeals.reduce((s: number, d: any) => s + d.value, 0);
   const totalWon = won.reduce((s: number, d: any) => s + d.value, 0);
   const avgDeal = openDeals.length ? totalOpen / openDeals.length : 0;
-  const weightedForecast = openDeals.reduce((sum: number, deal: any) => {
+  const weightedForecast = pipeline.id === 'default' ? null : openDeals.reduce((sum: number, deal: any) => {
     const stage = pipeline.stages.find((item: any) => item.id === deal.stageId);
     const rawProbability = Number(stage?.probability);
     const probability = stage && Number.isFinite(rawProbability) ? Math.max(0, Math.min(100, rawProbability)) : 0;
@@ -249,8 +249,8 @@ export default function Opportunities() {
             <span className="operza-kpi__trend">Weighted</span>
           </div>
           <div className="atlas-kpi__label">Weighted Forecast</div>
-          <div className="atlas-kpi__value tabular">{currency(weightedForecast)}</div>
-          <div className="atlas-kpi__note">Open deal value × stage probability</div>
+          <div className="atlas-kpi__value tabular">{weightedForecast === null ? 'Not configured' : currency(weightedForecast)}</div>
+          <div className="atlas-kpi__note">{weightedForecast === null ? 'Save a pipeline and configure stage probabilities' : 'Open deal value × stage probability'}</div>
         </article>
 
         <article className="operza-kpi atlas-kpi">
@@ -310,7 +310,7 @@ export default function Opportunities() {
                   </div>
                   <div className="column__total">{currency(value)}</div>
                   <div className="hint" style={{ margin: '2px 0 8px' }}>
-                    {(Number.isFinite(Number(stage.probability)) ? Math.max(0, Math.min(100, Number(stage.probability))) : 0)}% win probability
+                    {stage.probability == null || !Number.isFinite(Number(stage.probability)) ? 'Probability not configured' : `${Math.max(0, Math.min(100, Number(stage.probability)))}% win probability`}
                   </div>
                   <div className="column__list">
                     {stageDeals.map((d: any) => {

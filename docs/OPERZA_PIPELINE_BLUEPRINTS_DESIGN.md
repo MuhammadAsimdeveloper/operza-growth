@@ -63,7 +63,7 @@ For every open opportunity:
 
 `weightedValue = opportunity.value × destinationStage.probability / 100`
 
-Display raw open pipeline and weighted forecast as separate figures. Show each stage probability beside the stage total. Do not estimate or silently derive stage probabilities from stage names.
+Display raw open pipeline and weighted forecast as separate figures. Show each configured stage probability beside the stage total. If the demo/default pipeline or a stage has no configured probability, show that it is unconfigured rather than displaying an invented percentage or weighted amount. Do not estimate or silently derive stage probabilities from stage names.
 
 ## Security and consistency
 
