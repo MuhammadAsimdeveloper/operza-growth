@@ -19,7 +19,13 @@ export const API_KEY_SCOPES = Object.freeze([
   'invoices:read', 'invoices:write',
   'payments:read', 'payments:write',
   'workflows:read', 'workflows:write', 'workflows:trigger',
-  'forms:read', 'forms:write'
+  'forms:read', 'forms:write',
+  'tasks:read', 'tasks:write',
+  'workflows:execute',
+  'communications:dispatch',
+  'notifications:read', 'notifications:write',
+  'calls:read',
+  'webhooks:read', 'webhooks:manage'
 ]);
 
 const ALLOWED_API_KEY_SCOPES = new Set(API_KEY_SCOPES);
@@ -84,7 +90,7 @@ export function getApiKeyScopeRequirement(method, pathname) {
 
   if (path.startsWith('/api/workflows')) {
     if (verb === 'POST' && /\/(trigger|execute|run)(\/|$)/.test(path)) {
-      return { requiredScope: 'workflows:trigger', alternatives: ['workflows:write'] };
+      return { requiredScope: 'workflows:trigger', alternatives: ['workflows:write', 'workflows:execute'] };
     }
     return {
       requiredScope: READ_METHODS.has(verb) ? 'workflows:read' : 'workflows:write',
