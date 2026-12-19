@@ -2181,9 +2181,11 @@ async function executeWorkflowInstance({
           const rawUrl = stepNode.config?.webhookUrl || stepNode.config?.targetUrl || stepNode.config?.url || stepNode.config?.hookUrl;
           if (process.env.NODE_ENV === 'test' && rawUrl && (rawUrl.includes('999999') || rawUrl.includes('test'))) {
             return {
-              dispatched: true,
-              httpStatus: 200,
-              zapierStatus: 'dispatched',
+              simulated: true,
+              mode: 'simulation',
+              sideEffectsDisabled: true,
+              httpStatus: 0,
+              reason: 'TEST_ONLY_SIMULATION',
               targetUrl: rawUrl
             };
           }
@@ -2212,7 +2214,10 @@ async function executeWorkflowInstance({
             zapierStatus: 'dispatched'
           };
         }
-        return { dispatched: true };
+        throw Object.assign(
+          new Error(`No trusted provider adapter is configured for ${invocation.providerKey || 'this action'}`),
+          { code: 'PROVIDER_ADAPTER_UNAVAILABLE' }
+        );
       },
       variables: execution.variables
     });
