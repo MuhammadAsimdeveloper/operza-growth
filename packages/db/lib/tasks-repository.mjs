@@ -27,6 +27,8 @@ function mapTaskRow(row) {
     priority: row.priority,
     status: row.status,
     dueDate: row.due_date || null,
+    cadenceEnrollmentId: row.cadence_enrollment_id || null,
+    cadenceStepId: row.cadence_step_id || null,
     completedAt: row.completed_at || null,
     createdAt: row.created_at,
     updatedAt: row.updated_at
@@ -109,8 +111,9 @@ export function createTasksRepository() {
       const res = await tx.query(
         `INSERT INTO tasks (
           id, agency_id, location_id, title, notes, contact_id, opportunity_id,
-          assigned_to, owner_user_id, created_by, team_id, priority, status, due_date
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+          assigned_to, owner_user_id, created_by, team_id, priority, status, due_date,
+          cadence_enrollment_id, cadence_step_id
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
         RETURNING *`,
         [
           input.id || randomUUID(),
@@ -126,7 +129,9 @@ export function createTasksRepository() {
           input.teamId || null,
           priority,
           status,
-          input.dueDate || null
+          input.dueDate || null,
+          input.cadenceEnrollmentId || null,
+          input.cadenceStepId || null
         ]
       );
       return mapTaskRow(res.rows[0]);
