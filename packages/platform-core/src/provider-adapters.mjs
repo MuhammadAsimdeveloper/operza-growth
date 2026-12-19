@@ -52,6 +52,13 @@ export const PROVIDER_CAPABILITIES = Object.freeze({
     safeRetryAfterAmbiguous: false,
     recoveryBehavior: 'indeterminate_requires_reconciliation'
   }),
+  'hubspot.crm': Object.freeze({
+    providerKey: 'hubspot.crm',
+    supportsIdempotencyKey: false,
+    idempotencyHeader: null,
+    safeRetryAfterAmbiguous: false,
+    recoveryBehavior: 'indeterminate_requires_reconciliation'
+  }),
   'zapier': Object.freeze({
     providerKey: 'zapier',
     supportsIdempotencyKey: false,
@@ -68,6 +75,7 @@ export function getProviderCapability(providerKey) {
   if (providerKey === 'sendgrid') return PROVIDER_CAPABILITIES['email.sendgrid'];
   if (providerKey === 'sms' || providerKey === 'twilio') return PROVIDER_CAPABILITIES['sms.twilio'];
   if (providerKey === 'whatsapp' || providerKey === 'meta') return PROVIDER_CAPABILITIES['whatsapp.meta_cloud'];
+  if (providerKey === 'hubspot') return PROVIDER_CAPABILITIES['hubspot.crm'];
   if (providerKey === 'zapier' || providerKey === 'zapier_webhook' || providerKey === 'automation.zapier.dispatch') return PROVIDER_CAPABILITIES['zapier'];
   return {
     providerKey,
@@ -330,6 +338,129 @@ export const zapierWebhookAdapter = Object.freeze({
   }
 });
 
+export const hubspotCrmAdapter = Object.freeze({
+  id: 'adapter-hubspot-crm-v1',
+  providerKey: 'hubspot.crm',
+  channel: 'crm',
+  async verify({ secret, fetchFn = globalThis.fetch } = {}) {
+    if (typeof secret !== 'string' || !/^pat-[A-Za-z0-9-]{20,}$/.test(secret)) {
+      return { verified: false, code: 'INVALID_CREDENTIAL_FORMAT' };
+    }
+    try {
+      const res = await request(fetchFn, 'https://api.hubapi.com/crm/v3/objects/contacts?limit=1', {
+        method: 'GET',
+        headers: bearer(secret)
+      });
+      const data = await responseJson(res);
+      return res.ok
+        ? { verified: true, accountId: data.portalId || null }
+        : { verified: false, code: 'PROVIDER_AUTH_FAILED', httpStatus: res.status };
+    } catch {
+      return { verified: false, code: 'PROVIDER_UNREACHABLE' };
+    }
+  },
+  async dispatch({ secret, payload = {}, signal, fetchFn = globalThis.fetch } = {}) {
+    if (typeof secret !== 'string' || !/^pat-[A-Za-z0-9-]{20,}$/.test(secret)) {
+      return failure('INVALID_CREDENTIAL_FORMAT', 0, false);
+    }
+    const action = payload.action || payload.operation;
+    if (!['find_contact', 'upsert_contact'].includes(action)) {
+      return failure('UNSUPPORTED_HUBSPOT_ACTION', 0, false);
+    }
+    const email = String(payload.email || payload.properties?.email || '').trim().toLowerCase();
+    if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email)) {
+      return failure('INVALID_CONTACT_EMAIL', 0, false);
+    }
+
+    // Deliberately allow-list contact properties. Arbitrary caller fields never
+    // become HubSpot properties or permission-changing metadata.
+    const properties = { email };
+    const fields = [
+      ['firstName', 'firstname'],
+      ['lastName', 'lastname'],
+      ['phone', 'phone'],
+      ['company', 'company']
+    ];
+    for (const [inputKey, hubspotKey] of fields) {
+      const value = payload[inputKey] ?? payload.properties?.[hubspotKey];
+      if (typeof value === 'string' && value.trim()) properties[hubspotKey] = value.trim().slice(0, 255);
+    }
+
+    try {
+      const search = await request(fetchFn, 'https://api.hubapi.com/crm/v3/objects/contacts/search', {
+        method: 'POST',
+        headers: { ...bearer(secret), 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          filterGroups: [{ filters: [{ propertyName: 'email', operator: 'EQ', value: email }] }],
+          properties: ['email', 'firstname', 'lastname', 'phone', 'company'],
+          limit: 1
+        }),
+        signal
+      });
+      const searchData = await responseJson(search);
+      if (!search.ok || !Array.isArray(searchData.results)) {
+        return failure('HUBSPOT_SEARCH_FAILED', search.status, false, searchData?.message);
+      }
+      const existing = searchData.results[0] || null;
+      if (action === 'find_contact') {
+        return {
+          ok: true,
+          providerAccepted: true,
+          provider: 'hubspot',
+          httpStatus: search.status,
+          found: Boolean(existing),
+          providerRecordId: existing?.id || null,
+          contact: existing ? {
+            id: existing.id,
+            properties: {
+              email: existing.properties?.email || email,
+              firstname: existing.properties?.firstname || '',
+              lastname: existing.properties?.lastname || '',
+              phone: existing.properties?.phone || '',
+              company: existing.properties?.company || ''
+            }
+          } : null
+        };
+      }
+
+      const writeUrl = existing
+        ? 'https://api.hubapi.com/crm/v3/objects/contacts/' + encodeURIComponent(existing.id)
+        : 'https://api.hubapi.com/crm/v3/objects/contacts';
+      const write = await request(fetchFn, writeUrl, {
+        method: existing ? 'PATCH' : 'POST',
+        headers: { ...bearer(secret), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ properties }),
+        signal
+      });
+      const data = await responseJson(write);
+      if (!write.ok) {
+        const isAuth = write.status === 401 || write.status === 403;
+        const isConflict = write.status === 409;
+        return failure(
+          isAuth ? 'PROVIDER_AUTH_FAILED' : (isConflict ? 'HUBSPOT_CONTACT_CONFLICT' : 'HUBSPOT_WRITE_FAILED'),
+          write.status,
+          false,
+          data?.message
+        );
+      }
+      if (typeof data.id !== 'string' || !data.id) {
+        return failure('HUBSPOT_RECEIPT_MISSING', write.status, true);
+      }
+      return {
+        ok: true,
+        providerAccepted: true,
+        provider: 'hubspot',
+        httpStatus: write.status,
+        operation: existing ? 'updated' : 'created',
+        providerRecordId: data.id
+      };
+    } catch (err) {
+      const { code, indeterminate } = classifyNetworkError(err);
+      return failure(code, 0, indeterminate, err?.message);
+    }
+  }
+});
+
 export const stripePaymentAdapter = Object.freeze({
   id: 'adapter-stripe-payments-v3',
   providerKey: 'payments.stripe',
@@ -471,7 +602,8 @@ export function createProviderAdapterRegistry(customAdapters = []) {
     [twilioSmsAdapter.providerKey, twilioSmsAdapter],
     [whatsappMetaAdapter.providerKey, whatsappMetaAdapter],
     [zapierWebhookAdapter.providerKey, zapierWebhookAdapter],
-    [stripePaymentAdapter.providerKey, stripePaymentAdapter]
+    [stripePaymentAdapter.providerKey, stripePaymentAdapter],
+    [hubspotCrmAdapter.providerKey, hubspotCrmAdapter]
   ]);
   for (const adapter of customAdapters) if (adapter?.providerKey) map.set(adapter.providerKey, adapter);
   return {
@@ -484,6 +616,7 @@ export function createProviderAdapterRegistry(customAdapters = []) {
       if (key === 'whatsapp' || key === 'meta') return map.get('whatsapp.meta_cloud') || null;
       if (key === 'zapier' || key === 'zapier_webhook' || key === 'automation.zapier.dispatch') return map.get('zapier') || null;
       if (key === 'stripe' || key === 'payments') return map.get('payments.stripe') || null;
+      if (key === 'hubspot') return map.get('hubspot.crm') || null;
       return null;
     },
     has(key) { return this.get(key) !== null; },
