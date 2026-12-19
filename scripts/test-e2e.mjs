@@ -2124,6 +2124,20 @@ async function runTests() {
       throw new Error(`Bearer API key authorization failed: expected 200, got ${apiKeyContactsRes.status}`);
     }
 
+    const apiKeyZapierContactsRes = await fetch('http://localhost:4005/api/v1/zapier/polls/contact.created', {
+      headers: { Authorization: `Bearer ${testSecretToken}` }
+    });
+    if (apiKeyZapierContactsRes.status !== 200) {
+      throw new Error(`Contacts-scoped API key should pass Zapier contact polling, got ${apiKeyZapierContactsRes.status}`);
+    }
+
+    const apiKeyZapierPaymentsRes = await fetch('http://localhost:4005/api/v1/zapier/polls/payment.received', {
+      headers: { Authorization: `Bearer ${testSecretToken}` }
+    });
+    if (apiKeyZapierPaymentsRes.status !== 403) {
+      throw new Error(`Contacts-only API key must be denied Zapier payment polling, got ${apiKeyZapierPaymentsRes.status}`);
+    }
+
     // Verify scoped authorization enforcement: Read-only key cannot mutate contacts
     const readOnlyKeyRes = await request('/api/developers/keys', {
       method: 'POST',
