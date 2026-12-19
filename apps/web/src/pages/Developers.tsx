@@ -85,6 +85,8 @@ export default function Developers() {
   const [webhookUrl, setWebhookUrl] = useState('');
   const [webhookEvents, setWebhookEvents] = useState<string[]>(['contact.created', 'opportunity.stage_changed']);
   const [webhookError, setWebhookError] = useState<string | null>(null);
+  const [createdWebhookSecret, setCreatedWebhookSecret] = useState<string | null>(null);
+  const [copiedWebhookSecret, setCopiedWebhookSecret] = useState(false);
   const [selectedPayload, setSelectedPayload] = useState<any | null>(null);
 
   // Ping test feedback
@@ -159,6 +161,8 @@ export default function Developers() {
       });
       if (res?.webhook) {
         setWebhooks((prev) => [res.webhook, ...prev]);
+        setCreatedWebhookSecret(res.webhook.secret || null);
+        setCopiedWebhookSecret(false);
         setNewWebhookOpen(false);
         setWebhookUrl('');
         setWebhookError(null);
@@ -215,6 +219,45 @@ export default function Developers() {
       {loadError && (
         <div role="alert" className="notice notice--error" style={{ marginBottom: 16 }}>
           {loadError}
+        </div>
+      )}
+
+      {createdWebhookSecret && (
+        <div role="status" className="notice notice--success" style={{ marginBottom: 16 }}>
+          <strong>Webhook registered. Copy this signing secret now.</strong>
+          <p style={{ margin: '6px 0 10px', fontSize: 12.5 }}>
+            The full secret is shown only once. It will not be available again after you dismiss this message or reload the page.
+          </p>
+          <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+            <input
+              className="input"
+              aria-label="New webhook signing secret"
+              readOnly
+              value={createdWebhookSecret}
+              style={{ fontFamily: 'var(--font-mono)', fontSize: 12, flex: 1 }}
+            />
+            <button
+              type="button"
+              className="btn btn--sm"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(createdWebhookSecret);
+                  setCopiedWebhookSecret(true);
+                } catch {
+                  setWebhookError('Clipboard access was unavailable. Select and copy the signing secret manually.');
+                }
+              }}
+            >
+              <Icon name="copy" size={13} /> {copiedWebhookSecret ? 'Copied!' : 'Copy secret'}
+            </button>
+            <button
+              type="button"
+              className="btn btn--sm"
+              onClick={() => { setCreatedWebhookSecret(null); setCopiedWebhookSecret(false); }}
+            >
+              Dismiss
+            </button>
+          </div>
         </div>
       )}
 
