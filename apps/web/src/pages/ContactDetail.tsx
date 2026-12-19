@@ -318,19 +318,19 @@ export default function ContactDetail() {
                         className="avatar avatar--sm avatar--square"
                         style={{
                           background:
-                            evt.type === 'opportunity'
+                            ['opportunity', 'opportunity_stage_transition'].includes(evt.type)
                               ? 'var(--accent-soft)'
-                              : evt.type === 'task'
+                              : ['task', 'cadence'].includes(evt.type)
                               ? 'var(--green-soft)'
-                              : evt.type === 'audit'
+                              : ['audit', 'workflow'].includes(evt.type)
                               ? 'var(--amber-soft)'
                               : 'var(--surface-3)',
                           color:
-                            evt.type === 'opportunity'
+                            ['opportunity', 'opportunity_stage_transition'].includes(evt.type)
                               ? 'var(--accent)'
-                              : evt.type === 'task'
+                              : ['task', 'cadence'].includes(evt.type)
                               ? 'var(--green)'
-                              : evt.type === 'audit'
+                              : ['audit', 'workflow'].includes(evt.type)
                               ? 'var(--amber)'
                               : 'var(--text-1)',
                         }}
@@ -339,12 +339,22 @@ export default function ContactDetail() {
                           name={
                             evt.type === 'opportunity'
                               ? 'dollar'
+                              : evt.type === 'opportunity_stage_transition'
+                              ? 'kanban'
                               : evt.type === 'task'
                               ? 'check'
-                              : evt.type === 'note'
+                              : ['note', 'conversation', 'message'].includes(evt.type)
                               ? 'message'
+                              : evt.type === 'appointment'
+                              ? 'calendar'
+                              : evt.type === 'cadence'
+                              ? 'calendar'
+                              : evt.type === 'workflow'
+                              ? 'zap'
                               : evt.type === 'contact_created'
                               ? 'users'
+                              : evt.type === 'audit'
+                              ? 'shield'
                               : 'bell'
                           }
                           size={14}
@@ -353,7 +363,7 @@ export default function ContactDetail() {
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ fontSize: 13, fontWeight: 550 }}>{evt.detail}</div>
                         <div className="cell-sub" style={{ marginTop: 2 }}>
-                          <span style={{ textTransform: 'capitalize' }}>{evt.type.replace('_', ' ')}</span>
+                          <span style={{ textTransform: 'capitalize' }}>{evt.type.replace(/_/g, ' ')}</span>
                           {evt.date && ` · ${fullDate(evt.date)} (${relative(evt.date)})`}
                         </div>
                       </div>
