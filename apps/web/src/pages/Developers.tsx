@@ -235,6 +235,7 @@ export default function Developers() {
           <p style={{ margin: '6px 0 10px', fontSize: 12.5 }}>
             The full secret is shown only once. It will not be available again after you dismiss this message or reload the page.
           </p>
+          {webhookError && <p role="alert" style={{ color: 'var(--red, #b91c1c)', fontSize: 12.5 }}>{webhookError}</p>}
           <div className="row" style={{ gap: 8, alignItems: 'center' }}>
             <input
               className="input"
@@ -260,7 +261,7 @@ export default function Developers() {
             <button
               type="button"
               className="btn btn--sm"
-              onClick={() => { setCreatedWebhookSecret(null); setCopiedWebhookSecret(false); }}
+              onClick={() => { setCreatedWebhookSecret(null); setCopiedWebhookSecret(false); setWebhookError(null); }}
             >
               Dismiss
             </button>
