@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import {
+  API_KEY_SCOPES,
   normalizeApiKeyScopes,
   hasApiKeyScope,
   getApiKeyScopeRequirement,
@@ -17,6 +18,15 @@ test('API key scope validation accepts only supported, explicit grants', () => {
     ['contacts:read', 'contacts:write', 'workflows:trigger']
   );
   assert.deepEqual(normalizeApiKeyScopes(['contacts:read', 'contacts:read']), ['contacts:read']);
+});
+
+test('the full API-key scope catalogue is valid and the hard scope limit matches it', () => {
+  assert.equal(API_KEY_SCOPES.length, 27);
+  assert.deepEqual(normalizeApiKeyScopes(API_KEY_SCOPES), [...API_KEY_SCOPES]);
+  assert.throws(
+    () => normalizeApiKeyScopes([...API_KEY_SCOPES, 'contacts:read']),
+    { code: 'INVALID_API_KEY_SCOPES' }
+  );
 });
 
 test('API key scope validation rejects wildcard, all, empty and unknown scopes', () => {
