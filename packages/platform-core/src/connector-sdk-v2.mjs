@@ -153,8 +153,9 @@ const DEFAULT_CONNECTORS = [
     provider: 'hubspot.crm',
     category: 'crm',
     description: 'Loop-safe contact and deal synchronization with HubSpot.',
-    authStrategy: 'oauth2_pkce',
+    authStrategy: 'api_key',
     readinessLevel: 'implemented_adapter',
+    requiredCredentials: ['privateAppToken'],
     requiredScopes: ['crm.objects.contacts.read', 'crm.objects.contacts.write'],
     triggers: [{ id: 'contact_updated', name: 'HubSpot Contact Updated', riskLevel: 'low' }],
     actions: [

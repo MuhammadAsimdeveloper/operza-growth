@@ -42,6 +42,7 @@ export function normalizeConnectionRow(row) {
 export function createIntegrations2Repository() {
   return {
     async createConnection(tx, {
+      id: suppliedId = null,
       connectorId,
       provider,
       accountLabel = '',
@@ -55,7 +56,7 @@ export function createIntegrations2Repository() {
       tokenExpiresAt = null,
       createdBy = null
     }) {
-      const id = randomUUID();
+      const id = suppliedId || randomUUID();
       const res = await tx.query(
         `INSERT INTO integration_connections (
           id, agency_id, location_id, connector_id, provider, account_label,
@@ -88,6 +89,18 @@ export function createIntegrations2Repository() {
         [tx.agencyId, tx.locationId, connectionId]
       );
       return res.rows[0] ? normalizeConnectionRow(res.rows[0]) : null;
+    },
+
+    async getConnectionForVerification(tx, connectionId) {
+      const res = await tx.query(
+        `SELECT * FROM integration_connections WHERE agency_id = $1 AND location_id = $2 AND id = $3`,
+        [tx.agencyId, tx.locationId, connectionId]
+      );
+      if (!res.rows[0]) return null;
+      return {
+        ...normalizeConnectionRow(res.rows[0]),
+        vaultSecretRef: res.rows[0].vault_secret_ref || null
+      };
     },
 
     async updateConnectionStatus(tx, connectionId, { status, lastErrorCode = null, lastTestedAt = null }) {
