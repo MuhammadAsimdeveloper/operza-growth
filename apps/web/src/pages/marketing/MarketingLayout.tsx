@@ -13,7 +13,7 @@ export function MarketingLayout() {
   const isActive = (path: string) => location.pathname === path;
 
   return (
-    <div style={styles.shell}>
+    <div className="marketing-shell" style={styles.shell}>
       {/* ─── Top Global Announcement / Trust Bar ─── */}
       <div style={styles.topAnnouncement}>
         <div style={styles.announcementInner}>
@@ -33,7 +33,7 @@ export function MarketingLayout() {
 
       {/* ─── Semantic Navigation Header ─── */}
       <header style={styles.header}>
-        <div style={styles.navContainer}>
+        <div className="marketing-nav-container" style={styles.navContainer}>
           {/* Brand Logo */}
           <Link
             to="/"
@@ -50,7 +50,7 @@ export function MarketingLayout() {
           </Link>
 
           {/* Desktop Nav Links */}
-          <nav style={styles.desktopNav} aria-label="Main Navigation">
+          <nav className="marketing-desktop-nav" style={styles.desktopNav} aria-label="Main Navigation">
             <div
               style={styles.dropdownWrap}
               onMouseEnter={() => setPlatformDropdown(true)}
@@ -218,7 +218,7 @@ export function MarketingLayout() {
           </nav>
 
           {/* Action CTAs */}
-          <div style={styles.actions}>
+          <div className="marketing-actions" style={styles.actions}>
             {isAuthenticated ? (
               <Link
                 to="/"
@@ -245,6 +245,7 @@ export function MarketingLayout() {
             {/* Mobile Hamburger Button */}
             <button
               type="button"
+              className="marketing-mobile-toggle"
               style={styles.mobileToggle}
               aria-label="Toggle navigation menu"
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
@@ -256,7 +257,7 @@ export function MarketingLayout() {
 
         {/* Mobile Navigation Drawer */}
         {mobileMenuOpen && (
-          <div style={styles.mobileDrawer}>
+          <div className="marketing-mobile-drawer" style={styles.mobileDrawer}>
             <Link to="/platform/crm" style={styles.mobileLink} onClick={() => setMobileMenuOpen(false)}>
               Agency CRM
             </Link>
@@ -308,13 +309,13 @@ export function MarketingLayout() {
       </header>
 
       {/* ─── Main Content Slot ─── */}
-      <main style={styles.main}>
+      <main className="marketing-main" style={styles.main}>
         <Outlet />
       </main>
 
       {/* ─── Semantic Footer ─── */}
       <footer style={styles.footer}>
-        <div style={styles.footerInner}>
+        <div className="marketing-footer-inner" style={styles.footerInner}>
           {/* Brand Col */}
           <div style={styles.footerBrandCol}>
             <Link to="/" style={styles.brand}>
@@ -337,7 +338,7 @@ export function MarketingLayout() {
           </div>
 
           {/* Links Cols */}
-          <div style={styles.footerLinksGrid}>
+          <div className="marketing-footer-links" style={styles.footerLinksGrid}>
             <div>
               <h4 style={styles.footerHeading}>Platform</h4>
               <ul style={styles.footerList}>

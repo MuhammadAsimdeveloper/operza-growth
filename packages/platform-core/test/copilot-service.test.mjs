@@ -6,7 +6,8 @@ import {
   RAGEngine,
   ToolRegistry,
   CopilotService,
-  TestMockProvider
+  TestMockProvider,
+  synthesizeCognitiveResponse
 } from '../src/copilot/index.mjs';
 
 test('resolveAIProvider returns TestMockProvider in test environment', () => {
@@ -180,4 +181,112 @@ test('CopilotService chatStream yields tokens and done event', async () => {
   assert.ok(doneChunk.completeText.length > 10);
 
   service.destroy();
+});
+
+
+test('offline fallback asks for clarification instead of returning unrelated Operza advice', () => {
+  const result = synthesizeCognitiveResponse([
+    { role: 'user', content: 'What is the capital of France?' }
+  ]);
+  assert.match(result.text, /not have enough relevant context/i);
+  assert.equal(['/contacts', '/workflows', '/funnels'].some((path) => result.text.includes(path)), false);
+  assert.equal(result.toolCalls.length, 0);
+});
+
+test('Copilot never invents contact details for an incomplete create-contact request', () => {
+  const result = synthesizeCognitiveResponse(
+    [{ role: 'user', content: 'Create a contact' }],
+    { tools: [{ name: 'create_contact' }] }
+  );
+  assert.equal(result.toolCalls.length, 0);
+  assert.match(result.text, /full name and email address/i);
+  assert.doesNotMatch(result.text, /Sarah Connor|skynet-defense|Cyberdyne/i);
+});
+
+test('Copilot never invents an amount for a payment-link proposal', () => {
+  const result = synthesizeCognitiveResponse(
+    [{ role: 'user', content: 'Create a payment link' }],
+    { tools: [{ name: 'create_payment_link' }] }
+  );
+  assert.equal(result.toolCalls.length, 0);
+  assert.match(result.text, /what amount/i);
+  assert.doesNotMatch(result.text, /3500/);
+});
+
+test('RAG rejects documents that only share noisy character n-grams', () => {
+  const rag = new RAGEngine();
+  const results = rag.searchKnowledge({
+    query: 'What is the weather forecast in Paris?',
+    agencyId: 'agency-a',
+    documents: [{
+      id: 'doc-a',
+      agencyId: 'agency-a',
+      title: 'Invoice Reconciliation',
+      chunks: [{ id: 'chunk-a', text: 'Quarterly invoice reconciliation and payment ledger procedures.' }]
+    }]
+  });
+  assert.deepEqual(results, []);
+});
+
+
+test('Copilot recognises natural create-a-contact phrasing and asks for required details', () => {
+  const result = synthesizeCognitiveResponse(
+    [{ role: 'user', content: 'Create a contact' }],
+    { tools: [{ name: 'create_contact' }] }
+  );
+  assert.equal(result.toolCalls.length, 0);
+  assert.match(result.text, /full name and email address/i);
+});
+
+test('Copilot recognises natural create-a-payment-link phrasing and asks for the amount', () => {
+  const result = synthesizeCognitiveResponse(
+    [{ role: 'user', content: 'Create a payment link' }],
+    { tools: [{ name: 'create_payment_link' }] }
+  );
+  assert.equal(result.toolCalls.length, 0);
+  assert.match(result.text, /what amount/i);
+});
+
+test('Copilot uses an explicitly supplied amount in a payment-link proposal', () => {
+  const result = synthesizeCognitiveResponse(
+    [{ role: 'user', content: 'Create a payment link for PKR 3,500' }],
+    { tools: [{ name: 'create_payment_link' }] }
+  );
+  assert.equal(result.toolCalls.length, 1);
+  assert.equal(result.toolCalls[0].arguments.amount, 3500);
+});
+
+
+test('offline cognitive engine asks for clarification for unrelated Urdu-script questions', () => {
+  const result = synthesizeCognitiveResponse([
+    { role: 'user', content: 'آج موسم کیسا ہے؟' }
+  ]);
+  assert.match(result.text, /سوال واضح نہیں ہے/);
+  assert.doesNotMatch(result.text, /\/workflows|\/contacts|\/funnels/);
+});
+
+test('offline cognitive engine does not return generic business tips for unrelated Spanish questions', () => {
+  const result = synthesizeCognitiveResponse([
+    { role: 'user', content: '¿Qué hora es?' }
+  ]);
+  assert.match(result.text, /No tengo contexto suficiente/);
+  assert.doesNotMatch(result.text, /\/workflows|\/contacts|\/funnels/);
+});
+
+
+test('knowledge-base answers do not append unrelated billing or agreement suggestions', () => {
+  const result = synthesizeCognitiveResponse([
+    {
+      role: 'system',
+      content: '=== VERIFIED KNOWLEDGE BASE DOCUMENTS (RETRIEVED CONTEXT) ===\n[Source: "Webhook Guide" | score: 0.9]\nUse a signed webhook to verify each incoming event.'
+    },
+    { role: 'user', content: 'How should I verify an incoming webhook?' }
+  ]);
+  assert.match(result.text, /signed webhook/);
+  assert.equal(
+    result.text.includes('client agreement') ||
+    result.text.includes('automated billing') ||
+    result.text.includes('/payments'),
+    false
+  );
 });

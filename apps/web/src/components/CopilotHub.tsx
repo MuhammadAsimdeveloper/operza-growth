@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useLocation } from 'react-router-dom';
+import { extractSseEvents } from '../lib/copilot-stream.mjs';
 import { api } from '../lib/api';
 import { Icon } from './Icon';
 
@@ -240,6 +242,7 @@ function MarkdownContent({ text, isRtl }: { text: string; isRtl: boolean }) {
 }
 
 export function CopilotHub() {
+  const routerLocation = useLocation();
   const [isOpen, setIsOpen] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
   const [sessionId, setSessionId] = useState<string>(() => {
@@ -256,15 +259,8 @@ export function CopilotHub() {
   });
 
   useEffect(() => {
-    const updateActiveModule = () => {
-      if (typeof window !== 'undefined') {
-        setActiveModule(getActiveModuleName(window.location.pathname));
-      }
-    };
-    updateActiveModule();
-    window.addEventListener('popstate', updateActiveModule);
-    return () => window.removeEventListener('popstate', updateActiveModule);
-  }, []);
+    setActiveModule(getActiveModuleName(routerLocation.pathname));
+  }, [routerLocation.pathname]);
 
   useEffect(() => {
     const openOperzaCopilot = () => setIsOpen(true);
@@ -434,75 +430,93 @@ export function CopilotHub() {
       let accumulatedText = '';
       let currentAgent = activeAgentName;
       let streamSources: any[] = [];
+      let streamBuffer = '';
+
+      const handleStreamEvent = (event: any) => {
+        if (event.type === 'token') {
+          accumulatedText += event.token || '';
+          currentAgent = event.agent || currentAgent;
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === assistantMessageId
+                ? { ...m, text: accumulatedText, agent: currentAgent }
+                : m
+            )
+          );
+        } else if (event.type === 'agent_handoff') {
+          currentAgent = event.to;
+          setActiveAgentName(event.to);
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === assistantMessageId
+                ? { ...m, handoff: { from: event.from, to: event.to, reason: event.reason } }
+                : m
+            )
+          );
+        } else if (event.type === 'proposal_created') {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === assistantMessageId
+                ? {
+                    ...m,
+                    proposal: {
+                      id: event.proposalId,
+                      toolName: event.toolName,
+                      status: event.status || 'pending',
+                      params: event.params
+                    }
+                  }
+                : m
+            )
+          );
+        } else if (event.type === 'rag_retrieval' || event.sources) {
+          streamSources = event.sources || [];
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === assistantMessageId
+                ? { ...m, sources: streamSources }
+                : m
+            )
+          );
+        } else if (event.type === 'error') {
+          accumulatedText = accumulatedText
+            ? `${accumulatedText}\n\nCopilot error: ${event.error || 'The request could not be completed.'}`
+            : `Copilot could not complete the request: ${event.error || 'Unknown streaming error.'}`;
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === assistantMessageId ? { ...m, text: accumulatedText } : m
+            )
+          );
+        } else if (event.type === 'done' && !accumulatedText && event.completeText) {
+          accumulatedText = event.completeText;
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === assistantMessageId
+                ? { ...m, text: accumulatedText, sources: event.sources || streamSources }
+                : m
+            )
+          );
+        }
+      };
 
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-
-        const chunkStr = decoder.decode(value, { stream: true });
-        const lines = chunkStr.split('\n');
-
-        for (const line of lines) {
-          if (line.startsWith('data: ')) {
-            try {
-              const event = JSON.parse(line.slice(6));
-              if (event.type === 'token') {
-                accumulatedText += event.token;
-                currentAgent = event.agent || currentAgent;
-                setMessages((prev) =>
-                  prev.map((m) =>
-                    m.id === assistantMessageId
-                      ? { ...m, text: accumulatedText, agent: currentAgent }
-                      : m
-                  )
-                );
-              } else if (event.type === 'agent_handoff') {
-                currentAgent = event.to;
-                setActiveAgentName(event.to);
-                setMessages((prev) =>
-                  prev.map((m) =>
-                    m.id === assistantMessageId
-                      ? { ...m, handoff: { from: event.from, to: event.to, reason: event.reason } }
-                      : m
-                  )
-                );
-              } else if (event.type === 'proposal_created') {
-                setMessages((prev) =>
-                  prev.map((m) =>
-                    m.id === assistantMessageId
-                      ? {
-                          ...m,
-                          proposal: {
-                            id: event.proposalId,
-                            toolName: event.toolName,
-                            status: event.status || 'pending',
-                            params: event.params
-                          }
-                        }
-                      : m
-                  )
-                );
-              } else if (event.type === 'rag_retrieval' || event.sources) {
-                streamSources = event.sources || [];
-                setMessages((prev) =>
-                  prev.map((m) =>
-                    m.id === assistantMessageId
-                      ? { ...m, sources: streamSources }
-                      : m
-                  )
-                );
-              }
-            } catch {
-              // Non-JSON or SSE comment frame
-            }
-          }
-        }
+        streamBuffer += decoder.decode(value, { stream: true });
+        const parsed = extractSseEvents(streamBuffer);
+        streamBuffer = parsed.remainder;
+        parsed.events.forEach(handleStreamEvent);
       }
 
+      streamBuffer += decoder.decode();
+      const finalEvents = extractSseEvents(streamBuffer, true);
+      finalEvents.events.forEach(handleStreamEvent);
+
       if (!accumulatedText) {
+        const emptyResponse = 'Copilot returned no answer. Check that an AI provider is configured, then try again.';
         setMessages((prev) =>
           prev.map((m) =>
-            m.id === assistantMessageId ? { ...m, text: 'Request analyzed and completed.' } : m
+            m.id === assistantMessageId ? { ...m, text: emptyResponse } : m
           )
         );
       }
@@ -593,9 +607,9 @@ export function CopilotHub() {
       {isOpen && (
         <div
           className="copilot-panel"
+          role="dialog"
+          aria-label="Operza Copilot"
           style={{
-            width: isExpanded ? '720px' : '440px',
-            height: isExpanded ? '740px' : '600px',
             backgroundColor: 'var(--glass-bg, #0f172a)',
             color: 'var(--text)',
             borderRadius: 'var(--r-2xl, 20px)',
@@ -714,6 +728,15 @@ export function CopilotHub() {
                 title={isExpanded ? 'Standard view' : 'Expand panel'}
               >
                 <Icon name={isExpanded ? 'minimize' : 'maximize'} size={15} />
+              </button>
+              <button
+                type="button"
+                onClick={() => { setIsExpanded(false); setIsOpen(false); }}
+                className="copilot-minimize"
+                aria-label="Minimize Copilot"
+                title="Minimize Copilot"
+              >
+                <Icon name="minus" size={16} />
               </button>
               <button
                 type="button"

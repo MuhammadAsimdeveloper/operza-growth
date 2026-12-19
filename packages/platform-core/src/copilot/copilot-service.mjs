@@ -101,7 +101,7 @@ export class CopilotService {
     const toolDefs = this.tools.listTools();
     const completion = await this.provider.complete(messages, {
       tools: toolDefs,
-      temperature: aiConfig.temperature ?? 0.7
+      temperature: aiConfig.temperature ?? 0.2
     });
 
     let finalText = completion.text || '';
@@ -147,7 +147,7 @@ export class CopilotService {
               { role: 'user', content: 'Synthesize the tool result and answer my original question clearly in my language.' }
             ];
             const synthesis = await this.provider.complete(secondPassMessages, {
-              temperature: aiConfig.temperature ?? 0.7
+              temperature: aiConfig.temperature ?? 0.2
             });
             if (synthesis.text) {
               finalText = synthesis.text;
@@ -265,7 +265,7 @@ export class CopilotService {
     try {
       for await (const chunk of this.provider.stream(messages, {
         tools: toolDefs,
-        temperature: aiConfig.temperature ?? 0.7
+        temperature: aiConfig.temperature ?? 0.2
       })) {
         if (chunk.type === 'token') {
           accumulatedText += chunk.token;

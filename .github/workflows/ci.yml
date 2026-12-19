@@ -7,6 +7,7 @@ on:
       - main
       - 'release/**'
       - 'feat/**'
+      - 'fix/**'
   pull_request:
     branches:
       - master
@@ -45,6 +46,9 @@ jobs:
 
       - name: TypeScript Typecheck Web Application
         run: npm run typecheck
+
+      - name: Copilot Stream Parser Unit Tests
+        run: node --test apps/web/test/copilot-stream.test.mjs
 
       - name: Action Governance Unit Tests
         run: npm --workspace=@operza/action-governance test
