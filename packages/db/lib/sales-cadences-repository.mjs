@@ -287,13 +287,25 @@ export function createSalesCadencesRepository() {
         [agencyId, locationId, enrollmentId, status, reason]
       );
       const enrollment = mapEnrollment(updated.rows[0]);
-      if (status === 'stopped') {
+      if (status === 'paused' || status === 'stopped') {
         await tx.query(
           `UPDATE tasks SET status='cancelled', updated_at=now()
            WHERE agency_id=$1 AND location_id=$2 AND cadence_enrollment_id=$3
              AND status IN ('pending','in_progress')`,
           [agencyId, locationId, enrollmentId]
         );
+      }
+      if (status === 'active' && current.status === 'paused') {
+        await tx.query(
+          `UPDATE tasks t SET status='pending', updated_at=now()
+           FROM sales_cadence_step_executions s
+           WHERE t.agency_id=$1 AND t.location_id=$2 AND t.cadence_enrollment_id=$3
+             AND t.id=s.task_id AND s.agency_id=$1 AND s.location_id=$2
+             AND s.enrollment_id=$3 AND s.status='scheduled' AND t.status='cancelled'`,
+          [agencyId, locationId, enrollmentId]
+        );
+      }
+      if (status === 'stopped') {
         await tx.query(
           `UPDATE sales_cadence_step_executions SET status='cancelled', updated_at=now()
            WHERE agency_id=$1 AND location_id=$2 AND enrollment_id=$3 AND status='scheduled'`,

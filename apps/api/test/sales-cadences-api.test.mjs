@@ -140,3 +140,37 @@ test('duplicate active enrollment is rejected and stopping cancels remaining tas
   assert.equal(stop.getResult().body.status, 'stopped');
   assert.equal(state.records.tasks[0].status, 'cancelled');
 });
+
+test('pausing an enrolment temporarily cancels its tasks and resume restores only scheduled steps', async () => {
+  const { ctx, state } = makeContext();
+  state.records.salesCadences.push({
+    id: 'cadence-1', agencyId: 'agency-1', locationId: 'loc-1',
+    name: 'Follow-up', description: '', status: 'active',
+    steps: [{ id: 'call-1', type: 'call', title: 'Call', delayDays: 0, priority: 'medium' }],
+    exitConditions: { onReply: true, onAppointmentBooked: true, onDealClosed: true, onOptOut: true }
+  });
+  const create = exchange({
+    method: 'POST', pathname: '/api/crm/cadences/cadence-1/enrollments',
+    body: { contactId: 'contact-1' }
+  });
+  await handleSalesCadenceRoutes(create.req, create.res, {
+    ...ctx, pathname: '/api/crm/cadences/cadence-1/enrollments', method: 'POST',
+    readBody: create.readBody, sendJson: create.sendJson
+  });
+  const enrollmentId = create.getResult().body.enrollment.id;
+  const task = state.records.tasks[0];
+
+  for (const status of ['paused', 'active']) {
+    const action = exchange({
+      method: 'PATCH', pathname: '/api/crm/cadence-enrollments/' + enrollmentId,
+      body: { status }
+    });
+    await handleSalesCadenceRoutes(action.req, action.res, {
+      ...ctx, pathname: '/api/crm/cadence-enrollments/' + enrollmentId, method: 'PATCH',
+      readBody: action.readBody, sendJson: action.sendJson
+    });
+    assert.equal(action.getResult().statusCode, 200);
+    assert.equal(action.getResult().body.status, status);
+    assert.equal(task.status, status === 'paused' ? 'cancelled' : 'pending');
+  }
+});

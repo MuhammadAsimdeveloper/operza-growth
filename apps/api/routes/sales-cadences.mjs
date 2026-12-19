@@ -300,17 +300,32 @@ export async function handleSalesCadenceRoutes(req, res, ctx) {
     const previousStatus = enrollment.status;
     enrollment.status = status;
     enrollment.updatedAt = new Date().toISOString();
-    if (status === 'stopped') {
-      enrollment.stopReason = body.reason || 'manual_stop';
-      enrollment.stoppedAt = enrollment.updatedAt;
+    if (status === 'paused' || status === 'stopped') {
+      if (status === 'stopped') {
+        enrollment.stopReason = body.reason || 'manual_stop';
+        enrollment.stoppedAt = enrollment.updatedAt;
+      }
       for (const task of (state.records.tasks || [])) {
         if (task.cadenceEnrollmentId === enrollmentId && ['pending', 'in_progress'].includes(task.status)) {
           task.status = 'cancelled';
           task.updatedAt = enrollment.updatedAt;
         }
       }
-      for (const step of (state.records.salesCadenceStepExecutions || [])) {
-        if (step.enrollmentId === enrollmentId && step.status === 'scheduled') step.status = 'cancelled';
+      if (status === 'stopped') {
+        for (const step of (state.records.salesCadenceStepExecutions || [])) {
+          if (step.enrollmentId === enrollmentId && step.status === 'scheduled') step.status = 'cancelled';
+        }
+      }
+    }
+    if (status === 'active' && previousStatus === 'paused') {
+      const scheduledTaskIds = new Set((state.records.salesCadenceStepExecutions || [])
+        .filter(step => step.enrollmentId === enrollmentId && step.status === 'scheduled')
+        .map(step => step.taskId));
+      for (const task of (state.records.tasks || [])) {
+        if (task.cadenceEnrollmentId === enrollmentId && scheduledTaskIds.has(task.id) && task.status === 'cancelled') {
+          task.status = 'pending';
+          task.updatedAt = enrollment.updatedAt;
+        }
       }
     }
     pushCadenceEvent(state, {
