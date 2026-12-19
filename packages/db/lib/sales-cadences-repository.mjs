@@ -324,7 +324,7 @@ export function createSalesCadencesRepository() {
          SET status='stopped', stop_reason=$4, stopped_at=now(), updated_at=now()
          FROM sales_cadences c
          WHERE e.agency_id=$1 AND e.location_id=$2 AND e.contact_id=$3
-           AND e.status='active'
+           AND e.status IN ('active','paused')
            AND c.agency_id=e.agency_id AND c.location_id=e.location_id AND c.id=e.cadence_id
            AND COALESCE((c.exit_conditions->>$5)::boolean, true)=true
          RETURNING e.*`,

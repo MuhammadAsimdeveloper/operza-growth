@@ -149,7 +149,7 @@ export function stopSalesCadencesInMemory(state, {
   for (const enrollment of enrollments) {
     if (
       enrollment.agencyId !== agencyId || enrollment.locationId !== locationId
-      || enrollment.contactId !== contactId || enrollment.status !== 'active'
+      || enrollment.contactId !== contactId || !['active', 'paused'].includes(enrollment.status)
     ) continue;
     const cadence = cadences.find(item =>
       item.id === enrollment.cadenceId && item.agencyId === agencyId && item.locationId === locationId

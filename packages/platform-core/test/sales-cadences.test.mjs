@@ -110,3 +110,25 @@ test('automatic cadence exit stops active enrollments and cancels only their gen
   assert.equal(state.records.tasks[1].status, 'pending');
   assert.equal(state.records.salesCadenceEvents[0].details.reason, 'contact_replied');
 });
+
+test('automatic reply and opt-out events also stop paused cadence enrollments', () => {
+  const state = { records: {
+    salesCadences: [{
+      id: 'cadence-1', agencyId: 'agency-1', locationId: 'loc-1',
+      exitConditions: { onReply: true, onAppointmentBooked: true, onDealClosed: true, onOptOut: true }
+    }],
+    salesCadenceEnrollments: [{
+      id: 'enrollment-paused', cadenceId: 'cadence-1', agencyId: 'agency-1',
+      locationId: 'loc-1', contactId: 'contact-1', status: 'paused'
+    }],
+    tasks: [{ id: 'task-paused', agencyId: 'agency-1', locationId: 'loc-1', cadenceEnrollmentId: 'enrollment-paused', status: 'pending' }],
+    salesCadenceStepExecutions: [{ enrollmentId: 'enrollment-paused', status: 'scheduled' }]
+  }};
+  const stopped = stopSalesCadencesInMemory(state, {
+    agencyId: 'agency-1', locationId: 'loc-1', contactId: 'contact-1',
+    eventType: 'opt_out', actorId: 'twilio'
+  });
+  assert.equal(stopped.length, 1);
+  assert.equal(stopped[0].status, 'stopped');
+  assert.equal(state.records.tasks[0].status, 'cancelled');
+});
