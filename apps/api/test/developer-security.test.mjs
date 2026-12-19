@@ -40,6 +40,7 @@ test('API key route classification is explicit and fails closed for unknown API 
   assert.equal(getApiKeyScopeRequirement('POST', '/api/crm/contacts').requiredScope, 'contacts:write');
   assert.equal(getApiKeyScopeRequirement('GET', '/api/workflows').requiredScope, 'workflows:read');
   assert.equal(getApiKeyScopeRequirement('POST', '/api/workflows/flow-1/trigger').requiredScope, 'workflows:trigger');
+  assert.equal(getApiKeyScopeRequirement('POST', '/api/workflows/flow-1/run').requiredScope, 'workflows:trigger');
   assert.equal(getApiKeyScopeRequirement('POST', '/api/developers/keys').denied, true);
   assert.equal(getApiKeyScopeRequirement('GET', '/api/unmapped-private-route').denied, true);
   assert.equal(getApiKeyScopeRequirement('POST', '/api/v1/zapier/actions/create_contact').delegated, true);
