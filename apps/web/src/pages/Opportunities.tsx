@@ -102,10 +102,13 @@ export default function Opportunities() {
   const totalOpen = openDeals.reduce((s: number, d: any) => s + d.value, 0);
   const totalWon = won.reduce((s: number, d: any) => s + d.value, 0);
   const avgDeal = openDeals.length ? totalOpen / openDeals.length : 0;
-  const weightedForecast = pipeline.id === 'default' ? null : openDeals.reduce((sum: number, deal: any) => {
+  const hasUnconfiguredProbability = pipeline.id === 'default' || openDeals.some((deal: any) => {
     const stage = pipeline.stages.find((item: any) => item.id === deal.stageId);
-    const rawProbability = Number(stage?.probability);
-    const probability = stage && Number.isFinite(rawProbability) ? Math.max(0, Math.min(100, rawProbability)) : 0;
+    return stage?.probability == null || !Number.isFinite(Number(stage.probability));
+  });
+  const weightedForecast = hasUnconfiguredProbability ? null : openDeals.reduce((sum: number, deal: any) => {
+    const stage = pipeline.stages.find((item: any) => item.id === deal.stageId);
+    const probability = Math.max(0, Math.min(100, Number(stage.probability)));
     return sum + (deal.value * probability / 100);
   }, 0);
 
