@@ -332,7 +332,7 @@ test('Pipeline Blueprints also protect opportunity creation and fail closed for 
   const createBlocked = createMockHttpExchange({
     method: 'POST',
     url: '/api/crm/opportunities',
-    body: { id: 'client-selected-id', name: 'Acme Proposal', pipelineId, stageId: 'proposal', value: 5000 }
+    body: { id: 'client-selected-id', name: 'Acme Proposal', pipelineId, value: 5000 }
   });
   await handleOpportunitiesRoutes(createBlocked.req, createBlocked.res, {
     ...baseCtx,

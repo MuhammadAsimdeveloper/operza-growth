@@ -458,8 +458,8 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
     // A caller must not bypass Blueprint requirements by creating a deal
     // directly in a later configured stage instead of progressing through it.
     const initialPipelineId = body.pipelineId || body.pipeline;
-    const initialStageId = body.stageId || body.stage;
-    if (initialPipelineId && initialStageId) {
+    let initialStageId = body.stageId || body.stage;
+    if (initialPipelineId) {
       const { pipeline, lookupRequired } = await findConfiguredPipeline(initialPipelineId);
       if (lookupRequired && !pipeline) {
         sendJson(res, 404, { error: 'Destination pipeline not found in this location', code: 'PIPELINE_NOT_FOUND' });
@@ -470,6 +470,12 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
         return true;
       }
       if (pipeline) {
+        if (!initialStageId) {
+          const firstStage = (pipeline.stages || [])[0];
+          initialStageId = firstStage
+            ? (typeof firstStage === 'string' ? firstStage : (firstStage.id || firstStage.name))
+            : null;
+        }
         const targetStage = (pipeline.stages || []).find(stage =>
           String(typeof stage === 'string' ? stage : (stage.id || stage.name)) === String(initialStageId)
         );
@@ -481,6 +487,10 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
           sendJson(res, 409, { error: 'An archived pipeline stage cannot receive opportunities', code: 'PIPELINE_STAGE_ARCHIVED' });
           return true;
         }
+        const canonicalStageId = typeof targetStage === 'string' ? targetStage : (targetStage.id || targetStage.name);
+        const canonicalStageName = typeof targetStage === 'string' ? targetStage : targetStage.name;
+        body.stageId = canonicalStageId;
+        body.stage = canonicalStageName;
         const gate = evaluateStageTransition({
           opportunity: { ...body, customValues: isPlainObject(body.customValues) ? body.customValues : {} },
           transitionRules: typeof targetStage === 'string' ? {} : targetStage.transitionRules,
@@ -492,8 +502,8 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
             code: 'PIPELINE_STAGE_REQUIREMENTS_NOT_MET',
             details: {
               pipelineId: initialPipelineId,
-              stageId: initialStageId,
-              stageName: typeof targetStage === 'string' ? targetStage : targetStage.name,
+              stageId: canonicalStageId,
+              stageName: canonicalStageName,
               missingFields: gate.missingFields,
               missingChecklist: gate.missingChecklist,
               requiredFields: gate.rules.requiredFields
@@ -504,7 +514,7 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
         body.customValues = mergeStageTransitionEvidence({}, body, gate, {
           actorId: tenantCtx.actorId,
           fromStageId: null,
-          toStageId: initialStageId
+          toStageId: canonicalStageId
         });
       }
     }
@@ -670,6 +680,9 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
               sendJson(res, 409, { error: 'An archived pipeline stage cannot receive opportunities', code: 'PIPELINE_STAGE_ARCHIVED' });
               return true;
             }
+            const canonicalStageId = typeof targetStage === 'string' ? targetStage : (targetStage.id || targetStage.name);
+            body.stageId = canonicalStageId;
+            body.stage = typeof targetStage === 'string' ? targetStage : targetStage.name;
 
             const proposedCustomValues = {
               ...(isPlainObject(existing.customValues) ? existing.customValues : {}),
@@ -700,7 +713,7 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
             body.customValues = mergeStageTransitionEvidence(existing, body, gate, {
               actorId: tenantCtx.actorId,
               fromStageId: existing.stageId,
-              toStageId: targetStageId
+              toStageId: canonicalStageId
             });
           }
         }
@@ -787,6 +800,9 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
           sendJson(res, 409, { error: 'An archived pipeline stage cannot receive opportunities', code: 'PIPELINE_STAGE_ARCHIVED' });
           return true;
         }
+        const canonicalStageId = typeof targetStage === 'string' ? targetStage : (targetStage.id || targetStage.name);
+        body.stageId = canonicalStageId;
+        body.stage = typeof targetStage === 'string' ? targetStage : targetStage.name;
         const proposedCustomValues = {
           ...(isPlainObject(previousRecord.customValues) ? previousRecord.customValues : {}),
           ...(isPlainObject(body.customValues) ? body.customValues : {})
@@ -814,7 +830,7 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
         body.customValues = mergeStageTransitionEvidence(previousRecord, body, gate, {
           actorId: tenantCtx.actorId,
           fromStageId: previousRecord.stageId || previousRecord.stage,
-          toStageId: targetStageId
+          toStageId: canonicalStageId
         });
       } else if (lookupRequired) {
         sendJson(res, 404, { error: 'Destination pipeline not found in this location', code: 'PIPELINE_NOT_FOUND' });
