@@ -26,6 +26,39 @@ const PRIVATE_IPV4_PATTERNS = [
   /^240\./                                    // Reserved / Future use
 ];
 
+function expandIpv6Segments(address) {
+  let value = address.toLowerCase();
+
+  // Convert an embedded dotted-decimal IPv4 tail into two IPv6 hextets.
+  if (value.includes('.')) {
+    const lastColon = value.lastIndexOf(':');
+    if (lastColon < 0) return null;
+    const ipv4 = value.slice(lastColon + 1);
+    if (!net.isIPv4(ipv4)) return null;
+    const octets = ipv4.split('.').map(Number);
+    const high = ((octets[0] << 8) | octets[1]).toString(16);
+    const low = ((octets[2] << 8) | octets[3]).toString(16);
+    value = `${value.slice(0, lastColon)}:${high}:${low}`;
+  }
+
+  const halves = value.split('::');
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const zeroCount = halves.length === 2 ? 8 - left.length - right.length : 0;
+  if ((halves.length === 2 && zeroCount < 1) || (halves.length === 1 && left.length !== 8)) {
+    return null;
+  }
+
+  const parts = halves.length === 2
+    ? [...left, ...Array(zeroCount).fill('0'), ...right]
+    : left;
+  if (parts.length !== 8 || parts.some(part => !/^[0-9a-f]{1,4}$/.test(part))) {
+    return null;
+  }
+  return parts.map(part => Number.parseInt(part, 16));
+}
+
 export function isPrivateIpAddress(ip) {
   if (typeof ip !== 'string' || !net.isIP(ip)) {
     return false;
@@ -44,12 +77,18 @@ export function isPrivateIpAddress(ip) {
     if (lower.startsWith('fc') || lower.startsWith('fd')) return true; // Unique local fc00::/7
     if (lower.startsWith('ff')) return true; // Multicast ff00::/8
 
-    // IPv4-mapped IPv6 (::ffff:192.168.1.1)
-    if (lower.startsWith('::ffff:')) {
-      const v4Part = lower.replace('::ffff:', '');
-      if (net.isIPv4(v4Part)) {
-        return isPrivateIpAddress(v4Part);
-      }
+    // IPv4-mapped IPv6 addresses may use dotted-decimal or hexadecimal tails:
+    // ::ffff:127.0.0.1, ::ffff:7f00:1, or the fully-expanded equivalent.
+    const segments = expandIpv6Segments(lower);
+    if (
+      segments &&
+      segments.slice(0, 5).every(segment => segment === 0) &&
+      segments[5] === 0xffff
+    ) {
+      const high = segments[6];
+      const low = segments[7];
+      const mappedIpv4 = `${high >> 8}.${high & 0xff}.${low >> 8}.${low & 0xff}`;
+      return isPrivateIpAddress(mappedIpv4);
     }
   }
 
