@@ -61,6 +61,15 @@ const AVAILABLE_SCOPES = [
   'workflows:trigger',
   'forms:read',
   'forms:write',
+  'tasks:read',
+  'tasks:write',
+  'workflows:execute',
+  'communications:dispatch',
+  'notifications:read',
+  'notifications:write',
+  'calls:read',
+  'webhooks:read',
+  'webhooks:manage',
 ];
 
 const AVAILABLE_EVENTS = [
@@ -612,7 +621,7 @@ export default function Developers() {
               </div>
 
               <div className="field">
-                <label>Permission Scopes (up to 27)</label>
+                <label>Permission Scopes (up to 36)</label>
                 <div className="grid grid--2" style={{ gap: 8, marginTop: 4 }}>
                   {AVAILABLE_SCOPES.map((scope) => {
                     const checked = keyScopes.includes(scope);
@@ -633,11 +642,11 @@ export default function Developers() {
                           onChange={() => {
                             if (checked) {
                               setKeyScopes(keyScopes.filter((s) => s !== scope));
-                            } else if (keyScopes.length < 27) {
+                            } else if (keyScopes.length < 36) {
                               setKeyScopes([...keyScopes, scope]);
                               setKeyError(null);
                             } else {
-                              setKeyError('An API key can have no more than 27 scopes.');
+                              setKeyError('An API key can have no more than 36 scopes.');
                             }
                           }}
                         />
