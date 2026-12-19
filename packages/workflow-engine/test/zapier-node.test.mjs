@@ -2,6 +2,36 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { executeStep } from '../src/engine.mjs';
 
+test('email and SMS workflow nodes fail closed until a trusted provider is verified', async () => {
+  const calls = [];
+  for (const node of [
+    { id: 'email-unconfigured', type: 'send_email', config: { to: 'client@example.net', subject: 'Hello', body: 'Test' } },
+    { id: 'sms-unconfigured', type: 'send_sms', config: { phone: '+15550000000', message: 'Test' } }
+  ]) {
+    const providerKey = node.type === 'send_email' ? 'email' : 'sms';
+    const result = await executeStep({
+      node,
+      execution: {
+        mode: 'live',
+        id: `exec-${node.id}`,
+        agencyId: 'agency-1',
+        workflowId: 'wf-external-1',
+        actorId: 'owner-1',
+        consent: true,
+        providerStatuses: { [providerKey]: 'unconfigured' }
+      },
+      triggerContext: {},
+      crmActions: {
+        async sendEmail(payload) { calls.push({ type: 'email', payload }); },
+        async sendSms(payload) { calls.push({ type: 'sms', payload }); }
+      }
+    });
+    assert.equal(result.status, 'failed');
+    assert.equal(result.errorCode, 'PROVIDER_UNVERIFIED');
+  }
+  assert.deepEqual(calls, [], 'Unverified email/SMS actions must never call CRM delivery adapters');
+});
+
 test('zapier node simulates in dry-run mode without external side effects', async () => {
   const node = {
     id: 'node-zap-1',
