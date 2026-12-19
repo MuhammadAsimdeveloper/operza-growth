@@ -6,6 +6,17 @@ import { Modal } from './Modal';
 import { Badge, EmptyState } from './ui';
 import type { Workflow } from '../lib/types';
 
+function formatInspectable(value: unknown, limit = 4000) {
+  let output = '';
+  try {
+    output = JSON.stringify(value ?? {}, null, 2);
+  } catch {
+    output = '[Unable to display this payload]';
+  }
+  if (output.length > limit) return output.slice(0, limit) + '\\n… truncated in the inspector';
+  return output;
+}
+
 interface WorkflowOperationsPanelProps {
   workflows: Workflow[];
   selectedWorkflowId?: string | null;
@@ -618,7 +629,15 @@ export function WorkflowOperationsPanel({
                 </div>
                 <div className="cell-sub">
                   Correlation: {detailModal.execution.correlationId || '—'}
+                  {detailModal.execution.traceId ? ` · Trace: ${detailModal.execution.traceId}` : ''}
+                  {detailModal.execution.triggerType ? ` · Trigger: ${detailModal.execution.triggerType}` : ''}
                 </div>
+                {(detailModal.execution.parentExecutionId || detailModal.execution.rootExecutionId) && (
+                  <div className="cell-sub">
+                    {detailModal.execution.parentExecutionId ? `Parent: ${detailModal.execution.parentExecutionId}` : ''}
+                    {detailModal.execution.rootExecutionId ? ` · Root: ${detailModal.execution.rootExecutionId}` : ''}
+                  </div>
+                )}
               </div>
 
               {(detailModal.execution.failureMessage || detailModal.execution.lastErrorCode) && (
@@ -709,11 +728,35 @@ export function WorkflowOperationsPanel({
                             <Badge tone={STATUS_TONE[s.status] || 'default'}>{s.status}</Badge>
                           </div>
                         </div>
-                        {(s.errorCode || s.errorMessage) && (
+                        {(s.errorCode || s.errorMessage || s.failureCategory) && (
                           <div style={{ fontSize: 12, color: 'var(--red)', marginTop: 4 }}>
-                            {s.errorCode}: {s.errorMessage || 'Step failed'}
+                            {s.failureCategory ? `[${s.failureCategory}] ` : ''}{s.errorCode}: {s.errorMessage || 'Step failed'}
                           </div>
                         )}
+                        {Array.isArray(s.precedingNodeIds) && s.precedingNodeIds.length > 0 && (
+                          <div className="cell-sub" style={{ marginTop: 4 }}>
+                            Depends on: {s.precedingNodeIds.join(', ')}
+                          </div>
+                        )}
+                        <details style={{ marginTop: 6 }}>
+                          <summary className="cell-sub" style={{ cursor: 'pointer' }}>Inspect redacted input / output</summary>
+                          <div className="stack" style={{ gap: 6, marginTop: 8 }}>
+                            <div>
+                              <div className="cell-sub">Input summary</div>
+                              <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 11, maxHeight: 180, overflow: 'auto', background: 'var(--surface-2)', padding: 8, borderRadius: 6 }}>{formatInspectable(s.inputSummary)}</pre>
+                            </div>
+                            <div>
+                              <div className="cell-sub">Output summary</div>
+                              <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 11, maxHeight: 180, overflow: 'auto', background: 'var(--surface-2)', padding: 8, borderRadius: 6 }}>{formatInspectable(s.outputSummary)}</pre>
+                            </div>
+                            {s.details && Object.keys(s.details).length > 0 && (
+                              <div>
+                                <div className="cell-sub">Step details</div>
+                                <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 11, maxHeight: 180, overflow: 'auto', background: 'var(--surface-2)', padding: 8, borderRadius: 6 }}>{formatInspectable(s.details)}</pre>
+                              </div>
+                            )}
+                          </div>
+                        </details>
                       </div>
                     ))}
                   </div>
@@ -729,6 +772,26 @@ export function WorkflowOperationsPanel({
                       <div key={a.id} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
                         <span>Attempt #{a.attemptNumber} ({a.triggeredBy || 'system'})</span>
                         <span>{a.status}{a.errorCode ? ` · ${a.errorCode}` : ''}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {(detailModal.receipts || []).length > 0 && (
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 6 }}>
+                    External Action Receipts ({detailModal.receipts.length})
+                  </div>
+                  <div className="stack" style={{ gap: 5 }}>
+                    {detailModal.receipts.map((receipt: any) => (
+                      <div key={receipt.id} className="row row--between" style={{ border: '1px solid var(--border)', borderRadius: 6, padding: 8, gap: 10 }}>
+                        <div className="stack" style={{ gap: 2, minWidth: 0 }}>
+                          <strong style={{ fontSize: 12 }}>{receipt.actionKey || receipt.nodeId}</strong>
+                          <span className="cell-sub">{receipt.providerMessageId ? `Provider receipt: ${receipt.providerMessageId}` : `Action hash: ${receipt.actionHash || '—'}`}</span>
+                          {receipt.lastErrorCode && <span className="cell-sub">{receipt.lastErrorCode}</span>}
+                        </div>
+                        <Badge tone={STATUS_TONE[receipt.status] || 'default'}>{receipt.status}</Badge>
                       </div>
                     ))}
                   </div>
