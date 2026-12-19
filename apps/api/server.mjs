@@ -73,6 +73,7 @@ import { handlePaymentsRoutes } from './routes/payments.mjs';
 import { handleConversationsRoutes, recordInboundOptOut } from './routes/conversations.mjs';
 import { handleFormsRoutes } from './routes/forms.mjs';
 import { handleTasksRoutes } from './routes/tasks.mjs';
+import { handleSalesCadenceRoutes } from './routes/sales-cadences.mjs';
 import { handleReviewsRoutes } from './routes/reviews.mjs';
 import { parseAndValidateCsvImport, exportContactsToCsv } from '../../packages/platform-core/src/csv-transfer.mjs';
 import { createSmartListView, matchesSmartListView, filterSmartListRecords, generateSmartListSql } from '../../packages/platform-core/src/crm-views-store.mjs';
@@ -6616,6 +6617,15 @@ const server = createServer(async (req, res) => {
         method, pathname, url, readBody, sendJson, state, saveState,
         auditLog, broadcast, actor, agency, activeLocation, pgPool,
         triggerWorkflowExecution, randomUUID
+      })) {
+        return;
+      }
+    }
+
+    if (pathname.startsWith('/api/crm/cadences') || pathname.startsWith('/api/crm/cadence-enrollments')) {
+      if (await handleSalesCadenceRoutes(req, res, {
+        method, pathname, url, readBody, sendJson, state, saveState,
+        auditLog, broadcast, actor, agency, activeLocation, pgPool
       })) {
         return;
       }

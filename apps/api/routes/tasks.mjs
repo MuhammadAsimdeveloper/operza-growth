@@ -6,6 +6,7 @@
 
 import { runInTenantTx } from '../../../packages/db/lib/tenant-tx.mjs';
 import { createTasksRepository } from '../../../packages/db/lib/tasks-repository.mjs';
+import { createSalesCadencesRepository } from '../../../packages/db/lib/sales-cadences-repository.mjs';
 import { resolveActorPolicyContext } from '../../../packages/db/lib/agency-access-policies-repository.mjs';
 import {
   bindActorToTenantContext,
@@ -15,6 +16,7 @@ import {
 } from '../../../packages/platform-core/src/security/route-authz.mjs';
 
 const tasksRepo = createTasksRepository();
+const cadencesRepo = createSalesCadencesRepository();
 
 function checkScope(actor, requiredScope, alternativeScopes = []) {
   return checkActorPermission(actor, requiredScope, alternativeScopes);
@@ -257,9 +259,13 @@ export async function handleTasksRoutes(req, res, ctx) {
       if (!existing) { sendJson(res, 404, { error: 'Task not found' }); return true; }
       const access = await checkTaskAccess('tasks:write', existing);
       if (!access.allowed) { sendJson(res, 403, { error: 'Access denied to update this task', code: access.reasonCode }); return true; }
-      updated = await runInTenantTx(pgPool, { agencyId, locationId, actorId }, tx =>
-        tasksRepo.updateTask(tx, { agencyId, locationId, id: taskId, patch: body })
-      );
+      updated = await runInTenantTx(pgPool, { agencyId, locationId, actorId }, async tx => {
+        const saved = await tasksRepo.updateTask(tx, { agencyId, locationId, id: taskId, patch: body });
+        if (saved?.status === 'completed') {
+          await cadencesRepo.completeTaskStep(tx, { taskId, actorId });
+        }
+        return saved;
+      });
     } else {
       const task = (state.records?.tasks || []).find(
         t => t.id === taskId && t.agencyId === agencyId && (!locationId || t.locationId === locationId)
@@ -275,6 +281,37 @@ export async function handleTasksRoutes(req, res, ctx) {
         if (body.status) {
           task.status = body.status;
           task.completedAt = body.status === 'completed' ? (task.completedAt || new Date().toISOString()) : null;
+          if (body.status === 'completed') {
+            const step = (state.records?.salesCadenceStepExecutions || []).find(
+              item => item.taskId === task.id && item.status === 'scheduled'
+            );
+            if (step) {
+              step.status = 'completed';
+              step.completedAt = task.completedAt;
+              const enrollment = (state.records.salesCadenceEnrollments || []).find(
+                item => item.id === step.enrollmentId && item.agencyId === agencyId && item.locationId === locationId
+              );
+              if (enrollment && enrollment.status === 'active') {
+                enrollment.completedSteps = (state.records.salesCadenceStepExecutions || []).filter(
+                  item => item.enrollmentId === enrollment.id && item.status === 'completed'
+                ).length;
+                if (enrollment.completedSteps >= enrollment.totalSteps) {
+                  enrollment.status = 'completed';
+                  enrollment.completedAt = task.completedAt;
+                }
+                enrollment.updatedAt = task.completedAt;
+                state.records.salesCadenceEvents = state.records.salesCadenceEvents || [];
+                state.records.salesCadenceEvents.push({
+                  id: randomUUID(), agencyId, locationId, cadenceId: enrollment.cadenceId,
+                  enrollmentId: enrollment.id, contactId: enrollment.contactId,
+                  opportunityId: enrollment.opportunityId || null,
+                  type: enrollment.status === 'completed' ? 'completed' : 'step_completed',
+                  actorId, details: { taskId: task.id, stepId: step.cadenceStepId },
+                  date: task.completedAt
+                });
+              }
+            }
+          }
         }
         task.updatedAt = new Date().toISOString();
         await saveState();
