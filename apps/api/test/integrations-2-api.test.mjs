@@ -35,6 +35,27 @@ function createPool() {
             const row = rows.get(id);
             return { rows: row && row.agency_id === a && row.location_id === l ? [row] : [], rowCount: row ? 1 : 0 };
           }
+          if (statement.startsWith('SELECT id, agency_id, location_id, body, created_at, updated_at FROM location_records')) {
+            const [a, l, id, collection] = params;
+            if (collection !== 'contacts') return { rows: [], rowCount: 0 };
+            return {
+              rows: [{
+                id, agency_id: a, location_id: l,
+                body: JSON.stringify({ firstName: 'Ava', lastName: 'Khan', email: 'ava@example.com', phone: '+15551234567', company: 'Operza' }),
+                created_at: new Date(), updated_at: new Date()
+              }],
+              rowCount: 1
+            };
+          }
+          if (statement.startsWith('INSERT INTO integration_contact_links')) {
+            const [id, agency_id, location_id, connection_id, local_record_id, external_record_id, external_record_type, sync_direction, sync_status, metadata_json] = params;
+            const row = {
+              id, agency_id, location_id, connection_id, local_record_id, external_record_id,
+              external_record_type, sync_direction, sync_status,
+              metadata_json: JSON.parse(metadata_json), last_synced_at: new Date()
+            };
+            return { rows: [row], rowCount: 1 };
+          }
           if (statement.startsWith('UPDATE integration_connections')) {
             const [status, lastErrorCode, lastTestedAt, a, l, id] = params;
             const row = rows.get(id);
@@ -68,9 +89,9 @@ function exchange({ method, pathname, body = {} }) {
   };
 }
 
-function context({ pool, secrets, verify, providerKey = 'hubspot.crm' }) {
+function context({ pool, secrets, verify, dispatch = async () => ({ ok: true }), providerKey = 'hubspot.crm' }) {
   const providerAdapterRegistry = {
-    get: key => key === providerKey ? { verify } : null
+    get: key => key === providerKey ? { verify, dispatch } : null
   };
   return {
     method: 'POST',
@@ -182,4 +203,64 @@ test('Integration connection never becomes active when provider credential verif
   assert.equal(verify.getResult().status, 422);
   assert.equal(verify.getResult().body.connection.status, 'error');
   assert.equal(verify.getResult().body.connection.lastErrorCode, 'PROVIDER_AUTH_FAILED');
+});
+
+test('HubSpot contact sync requires an active connection and persists the provider record link', async () => {
+  const pool = createPool();
+  const secrets = new Map();
+  const localContactId = '33333333-3333-4333-8333-333333333333';
+  let dispatchPayload;
+  const ctx = context({
+    pool,
+    secrets,
+    verify: async () => ({ verified: true }),
+    dispatch: async ({ secret, payload }) => {
+      assert.equal(secret, 'hs_service_key_test_12345678901234567890');
+      dispatchPayload = payload;
+      return { ok: true, providerAccepted: true, providerRecordId: 'hubspot-contact-789', operation: 'created' };
+    }
+  });
+  const create = exchange({
+    method: 'POST',
+    pathname: '/api/integrations/v2/connections',
+    body: { connectorId: 'hubspot', credential: 'hs_service_key_test_12345678901234567890' }
+  });
+  await handleIntegrations2Routes(create.req, create.res, {
+    ...ctx, method: 'POST', pathname: '/api/integrations/v2/connections',
+    readBody: create.readBody, sendJson: create.sendJson
+  });
+  const connectionId = create.getResult().body.connection.id;
+  const verify = exchange({
+    method: 'POST', pathname: '/api/integrations/v2/connections/' + connectionId + '/test'
+  });
+  await handleIntegrations2Routes(verify.req, verify.res, {
+    ...ctx, method: 'POST', pathname: '/api/integrations/v2/connections/' + connectionId + '/test',
+    readBody: verify.readBody, sendJson: verify.sendJson
+  });
+  assert.equal(verify.getResult().status, 200);
+
+  const sync = exchange({
+    method: 'POST',
+    pathname: '/api/integrations/v2/connections/' + connectionId + '/contacts/upsert',
+    body: { contactId: localContactId }
+  });
+  await handleIntegrations2Routes(sync.req, sync.res, {
+    ...ctx,
+    method: 'POST',
+    pathname: '/api/integrations/v2/connections/' + connectionId + '/contacts/upsert',
+    readBody: sync.readBody,
+    sendJson: sync.sendJson
+  });
+  const result = sync.getResult();
+  assert.equal(result.status, 200);
+  assert.equal(result.body.synced, true);
+  assert.equal(result.body.providerRecordId, 'hubspot-contact-789');
+  assert.deepEqual(dispatchPayload, {
+    action: 'upsert_contact',
+    email: 'ava@example.com',
+    firstName: 'Ava',
+    lastName: 'Khan',
+    phone: '+15551234567',
+    company: 'Operza'
+  });
 });
