@@ -21,7 +21,7 @@ test('API key scope validation accepts only supported, explicit grants', () => {
 });
 
 test('the full API-key scope catalogue is valid and the hard scope limit matches it', () => {
-  assert.equal(API_KEY_SCOPES.length, 27);
+  assert.equal(API_KEY_SCOPES.length, 36);
   assert.deepEqual(normalizeApiKeyScopes(API_KEY_SCOPES), [...API_KEY_SCOPES]);
   assert.throws(
     () => normalizeApiKeyScopes([...API_KEY_SCOPES, 'contacts:read']),
@@ -51,6 +51,7 @@ test('API key route classification is explicit and fails closed for unknown API 
   assert.equal(getApiKeyScopeRequirement('GET', '/api/workflows').requiredScope, 'workflows:read');
   assert.equal(getApiKeyScopeRequirement('POST', '/api/workflows/flow-1/trigger').requiredScope, 'workflows:trigger');
   assert.equal(getApiKeyScopeRequirement('POST', '/api/workflows/flow-1/run').requiredScope, 'workflows:trigger');
+  assert.equal(getApiKeyScopeRequirement('POST', '/api/workflows/flow-1/run').alternatives.includes('workflows:execute'), true);
   assert.equal(getApiKeyScopeRequirement('POST', '/api/developers/keys').denied, true);
   assert.equal(getApiKeyScopeRequirement('GET', '/api/unmapped-private-route').denied, true);
   assert.equal(getApiKeyScopeRequirement('POST', '/api/v1/zapier/actions/create_contact').delegated, true);
