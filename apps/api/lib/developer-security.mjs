@@ -83,7 +83,7 @@ export function getApiKeyScopeRequirement(method, pathname) {
   }
 
   if (path.startsWith('/api/workflows')) {
-    if (verb === 'POST' && /\/(trigger|execute)(\/|$)/.test(path)) {
+    if (verb === 'POST' && /\/(trigger|execute|run)(\/|$)/.test(path)) {
       return { requiredScope: 'workflows:trigger', alternatives: ['workflows:write'] };
     }
     return {
