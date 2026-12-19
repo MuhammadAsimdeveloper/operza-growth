@@ -102,6 +102,9 @@ export function isPrivateIpAddress(ip) {
     if (segments[0] === 0x2001 && (segments[1] <= 0x01ff || segments[1] === 0x0db8)) {
       return true; // IETF protocol assignments and documentation prefix
     }
+    if (segments[0] === 0x3fff && segments[1] <= 0x000f) {
+      return true; // 3fff::/20 documentation prefix
+    }
   }
 
   return false;
