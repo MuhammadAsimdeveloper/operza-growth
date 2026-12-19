@@ -588,7 +588,7 @@ function PipelineBlueprintEditor({
   const [probability, setProbability] = useState(String(selectedStage?.probability ?? 100));
   const [requiredFieldsText, setRequiredFieldsText] = useState((selectedStage?.transitionRules?.requiredFields || []).join(', '));
   const [checklistText, setChecklistText] = useState((selectedStage?.transitionRules?.checklist || [])
-    .map((item: any) => item.id + ' | ' + item.title).join('\\n'));
+    .map((item: any) => item.id + ' | ' + item.title).join(String.fromCharCode(10)));
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -607,7 +607,7 @@ function PipelineBlueprintEditor({
     }
     try {
       const requiredFields = requiredFieldsText.split(',').map((field) => field.trim()).filter(Boolean);
-      const checklist = checklistText.split('\\n').map((line) => line.trim()).filter(Boolean).map((line) => {
+      const checklist = checklistText.split(String.fromCharCode(10)).map((line) => line.trim()).filter(Boolean).map((line) => {
         const separator = line.indexOf('|');
         if (separator < 1) throw new Error('Use the format checklist-id | Checklist item.');
         return {
@@ -654,7 +654,7 @@ function PipelineBlueprintEditor({
       </div>
       <div className="field">
         <label>Mandatory checklist</label>
-        <textarea className="input" rows={5} value={checklistText} onChange={(event) => setChecklistText(event.target.value)} placeholder={'discovery-complete | Discovery meeting completed\\npricing-reviewed | Pricing approved'} />
+        <textarea className="input" rows={5} value={checklistText} onChange={(event) => setChecklistText(event.target.value)} placeholder={['discovery-complete | Discovery meeting completed', 'pricing-reviewed | Pricing approved'].join(String.fromCharCode(10))} />
         <div className="hint">One item per line, using a stable ID followed by a vertical bar and its label.</div>
       </div>
       {error && <div className="hint" role="alert" style={{ color: 'var(--danger, #dc2626)' }}>{error}</div>}

@@ -48,6 +48,16 @@ test('Opportunities API — Comprehensive HTTP contract, validation & tenant iso
 
   const state = {
     records: {
+      pipelines: [{
+        id: 'p-1',
+        agencyId,
+        locationId,
+        status: 'active',
+        stages: [
+          { id: 'lead', name: 'Lead', probability: 15, transitionRules: { requiredFields: [], checklist: [] } },
+          { id: 'proposal', name: 'Proposal', probability: 60, transitionRules: { requiredFields: [], checklist: [] } }
+        ]
+      }],
       opportunities: []
     }
   };

@@ -135,7 +135,7 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
     if (pgPool) {
       // PostgreSQL pipeline IDs are UUIDs. Legacy local/demo pipelines use labels
       // such as "default" and deliberately retain their pre-Blueprint behaviour.
-      if (!UUID_PATTERN.test(String(pipelineId))) return { pipeline: null, lookupRequired: false };
+      if (!UUID_PATTERN.test(String(pipelineId))) return { pipeline: null, lookupRequired: String(pipelineId) !== 'default' };
       const pipeline = await runInTenantTx(pgPool, tenantCtx, tx => pipelinesRepo.getPipelineById(tx, String(pipelineId)));
       return { pipeline, lookupRequired: true };
     }
@@ -144,7 +144,7 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
         && item.agencyId === agency?.id
         && (!item.locationId || item.locationId === activeLocation?.id)
     ) || null;
-    return { pipeline, lookupRequired: Boolean(pipeline) || UUID_PATTERN.test(String(pipelineId)) };
+    return { pipeline, lookupRequired: Boolean(pipeline) || String(pipelineId) !== 'default' };
   }
 
   async function checkOppAccess(perm, resource) {
