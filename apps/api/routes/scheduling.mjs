@@ -16,6 +16,8 @@
 
 import crypto, { randomUUID } from 'node:crypto';
 import { createSchedulingRepository } from '../../../packages/db/lib/scheduling-repository.mjs';
+import { createSalesCadencesRepository } from '../../../packages/db/lib/sales-cadences-repository.mjs';
+import { stopSalesCadencesInMemory } from '../../../packages/platform-core/src/sales-cadences.mjs';
 import { runInTenantTx } from '../../../packages/db/lib/tenant-tx.mjs';
 import { createPostgresOAuthStateStore } from '../../../packages/db/lib/outlook-oauth-state-repository.mjs';
 import { createMemoryOAuthStateStore } from '../../../packages/platform-core/src/outlook-oauth.mjs';
@@ -30,6 +32,7 @@ import {
 import { checkActorPermission } from '../../../packages/platform-core/src/security/route-authz.mjs';
 
 const schedulingRepo = createSchedulingRepository();
+const salesCadencesRepo = createSalesCadencesRepository();
 
 function checkScope(actor, requiredScope, alternativeScopes = []) {
   return checkActorPermission(actor, requiredScope, alternativeScopes);
@@ -375,6 +378,17 @@ export async function handleSchedulingRoutes(req, res, ctx) {
         sendJson(res, 409, { error: 'This time slot is no longer available. Please choose another time.', code: 'SLOT_CONFLICT' });
         return true;
       }
+    }
+
+    if (pgPool) {
+      await runInTenantTx(pgPool, {
+        agencyId: cal.agencyId, locationId: cal.locationId, actorId: 'public_booking'
+      }, tx => salesCadencesRepo.stopActiveForContact(tx, contact.id, 'appointment_booked', 'public_booking'));
+    } else {
+      stopSalesCadencesInMemory(state, {
+        agencyId: cal.agencyId, locationId: cal.locationId,
+        contactId: contact.id, eventType: 'appointment_booked', actorId: 'public_booking'
+      });
     }
 
     if (state?.records) {

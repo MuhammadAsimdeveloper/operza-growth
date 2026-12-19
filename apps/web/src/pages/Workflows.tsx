@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, type ChangeEvent, type ReactElement } from 'react';
-import { api } from '../lib/api';
+import { api, request } from '../lib/api';
 import { simulateWorkflowActions } from '../../../../packages/workflow-engine/src/simulation.mjs';
 import { exportWorkflowPackage, importWorkflowPackage } from '../../../../packages/workflow-engine/src/workflow-package.mjs';
 import { Icon } from '../components/Icon';
@@ -47,6 +47,7 @@ const ACTION_ICON: Record<WorkflowAction['kind'], string> = {
   lead_score: 'sparkles',
   internal_notification: 'bell',
   zapier: 'zap',
+  hubspot_contact_sync: 'plug',
   error_trigger: 'shield',
 };
 
@@ -69,6 +70,7 @@ const KINDS: Array<{ value: WorkflowAction['kind']; label: string; defaultLabel:
   { value: 'internal_notification', label: 'Team Notification', defaultLabel: 'Dispatch internal alert' },
   { value: 'sub_workflow', label: 'Execute Sub-Workflow', defaultLabel: 'Call modular child workflow' },
   { value: 'zapier', label: 'Zapier REST Hook', defaultLabel: 'Trigger Zapier webhook' },
+  { value: 'hubspot_contact_sync', label: 'HubSpot Contact Sync', defaultLabel: 'Sync contact to HubSpot' },
   { value: 'code', label: 'Custom Code (JS Sandbox)', defaultLabel: 'Transform data with JS' },
   { value: 'error_trigger', label: 'Error Boundary Handler', defaultLabel: 'Catch execution errors' },
   { value: 'ai_classify', label: 'AI Cognitive Classifier', defaultLabel: 'Classify text or intent' },
@@ -1300,6 +1302,31 @@ function StepModal({
   const [operator, setOperator] = useState<ConditionOperator>(step?.config?.rule?.operator ?? 'is');
   const [value, setValue] = useState(step?.config?.rule?.value ?? 'customer');
   const [zapierHookUrl, setZapierHookUrl] = useState(step?.config?.hookUrl ?? '');
+  const [hubspotConnectionId, setHubspotConnectionId] = useState(step?.config?.connectionId ?? '');
+  const [hubspotAction, setHubspotAction] = useState<'upsert_contact' | 'find_contact'>(step?.config?.action === 'find_contact' ? 'find_contact' : 'upsert_contact');
+  const [hubspotEmail, setHubspotEmail] = useState(step?.config?.email ?? '{{contact.email}}');
+  const [hubspotFirstName, setHubspotFirstName] = useState(step?.config?.firstName ?? '{{contact.firstName}}');
+  const [hubspotLastName, setHubspotLastName] = useState(step?.config?.lastName ?? '{{contact.lastName}}');
+  const [hubspotPhone, setHubspotPhone] = useState(step?.config?.phone ?? '{{contact.phone}}');
+  const [hubspotCompany, setHubspotCompany] = useState(step?.config?.company ?? '{{contact.company}}');
+  const [hubspotConnections, setHubspotConnections] = useState<Array<{ id: string; connectorId: string; status: string; accountLabel: string }>>([]);
+  const [hubspotConnectionsLoaded, setHubspotConnectionsLoaded] = useState(false);
+
+  useEffect(() => {
+    if (kind !== 'hubspot_contact_sync') return;
+    let active = true;
+    request<{ connections: Array<{ id: string; connectorId: string; status: string; accountLabel: string }> }>('/api/integrations/v2/connections?connectorId=hubspot')
+      .then(result => {
+        if (active) setHubspotConnections((result.connections || []).filter(item => item.connectorId === 'hubspot' && item.status === 'active'));
+      })
+      .catch(() => {
+        if (active) setHubspotConnections([]);
+      })
+      .finally(() => {
+        if (active) setHubspotConnectionsLoaded(true);
+      });
+    return () => { active = false; };
+  }, [kind]);
   const [batchSize, setBatchSize] = useState(String(step?.config?.batchSize ?? 2));
   const [itemsPath, setItemsPath] = useState(step?.config?.itemsPath ?? 'leads');
   const [splitPercent, setSplitPercent] = useState(String(step?.config?.splitPercent ?? 50));
@@ -1322,6 +1349,7 @@ function StepModal({
     (kind !== 'task' || taskTitle.trim().length > 0) &&
     (kind !== 'condition' || value.trim().length > 0) &&
     (kind !== 'zapier' || zapierUrlValid) &&
+    (kind !== 'hubspot_contact_sync' || (hubspotConnectionId.trim().length > 0 && hubspotEmail.trim().length > 0)) &&
     (kind !== 'data_filter' || filterField.trim().length > 0);
 
   const changeKind = (next: WorkflowAction['kind']) => {
@@ -1349,6 +1377,15 @@ function StepModal({
     }
     if (kind === 'condition') return { rule: { field, operator, value: value.trim() } };
     if (kind === 'zapier') return { hookUrl: zapierHookUrl.trim() };
+    if (kind === 'hubspot_contact_sync') return {
+      connectionId: hubspotConnectionId,
+      action: hubspotAction,
+      email: hubspotEmail.trim(),
+      firstName: hubspotFirstName.trim(),
+      lastName: hubspotLastName.trim(),
+      phone: hubspotPhone.trim(),
+      company: hubspotCompany.trim()
+    };
     if (kind === 'loop_items') return { batchSize: Math.max(1, Math.round(Number(batchSize) || 2)), itemsPath: itemsPath.trim() || 'leads' };
     if (kind === 'split_test') return { splitPercent: Math.min(99, Math.max(1, Math.round(Number(splitPercent) || 50))) };
     if (kind === 'data_filter') return { filterField: filterField.trim(), filterOperator, filterValue: filterValue.trim() };
@@ -1581,6 +1618,64 @@ function StepModal({
             Condition steps open two paths in the flow: steps added under <strong>Yes</strong> run when the rule
             matches, and steps under <strong>No</strong> run otherwise.
           </div>
+        </div>
+      )}
+
+      {kind === 'hubspot_contact_sync' && (
+        <div className="stack" style={{ gap: 10, marginTop: 12 }}>
+          <div className="callout">
+            This action updates a HubSpot contact record. Each live execution uses an active, tenant-owned connection and is subject to human approval. It does not send email or SMS.
+          </div>
+          <div className="field">
+            <label htmlFor="step-hubspot-connection">Active HubSpot connection</label>
+            <select
+              id="step-hubspot-connection"
+              className="select"
+              value={hubspotConnectionId}
+              onChange={event => setHubspotConnectionId(event.target.value)}
+            >
+              <option value="">Choose a verified connection…</option>
+              {hubspotConnections.map(connection => (
+                <option key={connection.id} value={connection.id}>{connection.accountLabel || 'HubSpot CRM'} · {connection.id.slice(0, 8)}</option>
+              ))}
+            </select>
+            {hubspotConnectionsLoaded && hubspotConnections.length === 0 && (
+              <div className="hint">No active HubSpot connection is available. Connect and verify HubSpot in the Integrations Hub first.</div>
+            )}
+            <div className="hint"><a href="/integrations">Open Integrations Hub</a>. Only verified connections are listed; credentials and vault references are never placed in workflow settings.</div>
+          </div>
+          <div className="field">
+            <label htmlFor="step-hubspot-action">CRM operation</label>
+            <select id="step-hubspot-action" className="select" value={hubspotAction} onChange={event => setHubspotAction(event.target.value as 'upsert_contact' | 'find_contact')}>
+              <option value="upsert_contact">Create or update contact</option>
+              <option value="find_contact">Find contact by email</option>
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="step-hubspot-email">Contact email mapping</label>
+            <input id="step-hubspot-email" className="input" value={hubspotEmail} onChange={event => setHubspotEmail(event.target.value)} placeholder="{{contact.email}}" />
+            <div className="hint">Supports workflow template expressions such as {'{{contact.email}}'}.</div>
+          </div>
+          {hubspotAction === 'upsert_contact' && (
+            <div className="grid grid--2">
+              <div className="field">
+                <label htmlFor="step-hubspot-first">First name mapping</label>
+                <input id="step-hubspot-first" className="input" value={hubspotFirstName} onChange={event => setHubspotFirstName(event.target.value)} placeholder="{{contact.firstName}}" />
+              </div>
+              <div className="field">
+                <label htmlFor="step-hubspot-last">Last name mapping</label>
+                <input id="step-hubspot-last" className="input" value={hubspotLastName} onChange={event => setHubspotLastName(event.target.value)} placeholder="{{contact.lastName}}" />
+              </div>
+              <div className="field">
+                <label htmlFor="step-hubspot-phone">Phone mapping</label>
+                <input id="step-hubspot-phone" className="input" value={hubspotPhone} onChange={event => setHubspotPhone(event.target.value)} placeholder="{{contact.phone}}" />
+              </div>
+              <div className="field">
+                <label htmlFor="step-hubspot-company">Company mapping</label>
+                <input id="step-hubspot-company" className="input" value={hubspotCompany} onChange={event => setHubspotCompany(event.target.value)} placeholder="{{contact.company}}" />
+              </div>
+            </div>
+          )}
         </div>
       )}
 

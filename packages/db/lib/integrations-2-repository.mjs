@@ -42,6 +42,7 @@ export function normalizeConnectionRow(row) {
 export function createIntegrations2Repository() {
   return {
     async createConnection(tx, {
+      id: suppliedId = null,
       connectorId,
       provider,
       accountLabel = '',
@@ -55,7 +56,7 @@ export function createIntegrations2Repository() {
       tokenExpiresAt = null,
       createdBy = null
     }) {
-      const id = randomUUID();
+      const id = suppliedId || randomUUID();
       const res = await tx.query(
         `INSERT INTO integration_connections (
           id, agency_id, location_id, connector_id, provider, account_label,
@@ -90,6 +91,18 @@ export function createIntegrations2Repository() {
       return res.rows[0] ? normalizeConnectionRow(res.rows[0]) : null;
     },
 
+    async getConnectionForVerification(tx, connectionId) {
+      const res = await tx.query(
+        `SELECT * FROM integration_connections WHERE agency_id = $1 AND location_id = $2 AND id = $3`,
+        [tx.agencyId, tx.locationId, connectionId]
+      );
+      if (!res.rows[0]) return null;
+      return {
+        ...normalizeConnectionRow(res.rows[0]),
+        vaultSecretRef: res.rows[0].vault_secret_ref || null
+      };
+    },
+
     async updateConnectionStatus(tx, connectionId, { status, lastErrorCode = null, lastTestedAt = null }) {
       const res = await tx.query(
         `UPDATE integration_connections
@@ -103,6 +116,45 @@ export function createIntegrations2Repository() {
         [status, lastErrorCode, lastTestedAt ? new Date(lastTestedAt) : null, tx.agencyId, tx.locationId, connectionId]
       );
       return res.rows[0] ? normalizeConnectionRow(res.rows[0]) : null;
+    },
+
+    async getContactLink(tx, { connectionId, localRecordId, externalRecordType = 'contact' }) {
+      const res = await tx.query(
+        `SELECT * FROM integration_contact_links
+         WHERE agency_id=$1 AND location_id=$2 AND connection_id=$3
+           AND local_record_id=$4 AND external_record_type=$5`,
+        [tx.agencyId, tx.locationId, connectionId, String(localRecordId), externalRecordType]
+      );
+      return res.rows[0] || null;
+    },
+
+    async upsertContactLink(tx, {
+      connectionId,
+      localRecordId,
+      externalRecordId,
+      externalRecordType = 'contact',
+      syncDirection = 'outbound',
+      syncStatus = 'synced',
+      metadata = {}
+    }) {
+      const res = await tx.query(
+        `INSERT INTO integration_contact_links (
+          id, agency_id, location_id, connection_id, local_record_id,
+          external_record_id, external_record_type, sync_direction,
+          sync_status, last_synced_at, metadata_json
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,now(),$10::jsonb)
+        ON CONFLICT (agency_id, location_id, connection_id, local_record_id, external_record_type)
+        DO UPDATE SET external_record_id=EXCLUDED.external_record_id,
+          sync_direction=EXCLUDED.sync_direction, sync_status=EXCLUDED.sync_status,
+          last_synced_at=now(), metadata_json=EXCLUDED.metadata_json, updated_at=now()
+        RETURNING *`,
+        [
+          randomUUID(), tx.agencyId, tx.locationId, connectionId,
+          String(localRecordId), String(externalRecordId), externalRecordType,
+          syncDirection, syncStatus, JSON.stringify(metadata)
+        ]
+      );
+      return res.rows[0];
     },
 
     async recordWebhookEvent(tx, {

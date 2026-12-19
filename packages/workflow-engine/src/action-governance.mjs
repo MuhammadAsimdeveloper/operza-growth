@@ -39,6 +39,7 @@ const DEFINITIONS = [
   ['sub_workflow', 'automation.sub_workflow.invoke', 'write', 'none', null],
   ['zapier', 'automation.zapier.dispatch', 'external_side_effect', 'none', 'zapier'],
   ['zapier_webhook', 'automation.zapier.dispatch', 'external_side_effect', 'none', 'zapier'],
+  ['hubspot_contact_sync', 'integration.hubspot.contact.sync', 'external_side_effect', 'human', 'hubspot.crm', false],
   ['condition', 'flow.condition.evaluate', 'read', 'none', null],
   ['approval_gate', 'flow.approval.gate', 'write', 'human', null],
   ['math', 'flow.math.calculate', 'read', 'none', null],
@@ -53,8 +54,10 @@ const DEFINITIONS = [
   ['error_trigger', 'automation.error.trigger', 'read', 'none', null],
   ['wait_webhook', 'flow.wait.webhook', 'read', 'none', null],
   ['webhook_respond', 'automation.webhook.respond', 'read', 'none', null]
-].map(([nodeType, id, risk, approval, providerKey]) => Object.freeze({
-  nodeType, id, risk, approval, providerKey, surface: 'workflow'
+].map(([nodeType, id, risk, approval, providerKey, consentRequired]) => Object.freeze({
+  nodeType, id, risk, approval, providerKey,
+  consentRequired: consentRequired ?? (risk === 'external_side_effect'),
+  surface: 'workflow'
 }));
 
 export const ACTION_CATALOG = Object.freeze(DEFINITIONS);
@@ -246,6 +249,7 @@ export function createActionInvocation({
     mode,
     providerStatus,
     consent,
+    consentRequired: definition.consentRequired,
     actorId: actorId || null
   });
 
@@ -262,6 +266,7 @@ export function createActionInvocation({
     mode,
     providerStatus,
     consent,
+    consentRequired: definition.consentRequired,
     input: safeInput,
     invocationKey: invocationKey || 'default'
   };
@@ -283,7 +288,8 @@ export function authorizeActionInvocation(invocation, { now = Date.now() } = {})
   }
   const definition = ACTIONS_BY_TYPE.get(invocation.nodeType);
   if (invocation.actionId !== definition.id || invocation.risk !== definition.risk ||
-      invocation.approval !== definition.approval || invocation.providerKey !== definition.providerKey) {
+      invocation.approval !== definition.approval || invocation.providerKey !== definition.providerKey ||
+      invocation.consentRequired !== definition.consentRequired) {
     return { decision: 'deny', code: 'INVOCATION_TAMPERED' };
   }
 
@@ -307,6 +313,7 @@ export function authorizeActionInvocation(invocation, { now = Date.now() } = {})
     mode: invocation.mode,
     providerStatus: invocation.providerStatus,
     consent: invocation.consent,
+    consentRequired: invocation.consentRequired,
     actorId: invocation.actorId || null
   });
   if (invocation.authHash && invocation.authHash !== expectedAuthHash) {
@@ -317,7 +324,7 @@ export function authorizeActionInvocation(invocation, { now = Date.now() } = {})
   if (invocation.mode !== 'live') return { decision: 'deny', code: 'INVALID_MODE' };
   if (invocation.risk !== 'external_side_effect') return { decision: 'allow', code: 'INTERNAL_ACTION' };
   if (invocation.providerStatus !== 'verified') return { decision: 'deny', code: 'PROVIDER_UNVERIFIED' };
-  if (invocation.consent !== true) return { decision: 'deny', code: 'CONSENT_REQUIRED' };
+  if (invocation.consentRequired && invocation.consent !== true) return { decision: 'deny', code: 'CONSENT_REQUIRED' };
   if (invocation.approval !== 'none' && !approvalEvidenceIsValid(invocation.approvalEvidence, invocation, now)) {
     return { decision: 'deny', code: invocation.approvalEvidence ? 'APPROVAL_MISMATCH' : 'APPROVAL_REQUIRED' };
   }

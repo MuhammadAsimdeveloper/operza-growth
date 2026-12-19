@@ -103,6 +103,27 @@ const NODE_DEFINITIONS = [
   def({ type: 'ai_agent', displayName: 'Approved AI Agent', description: 'Invokes an approved AI agent within tool-permission boundaries', category: 'ai', riskLevel: 'high', requiredPermissions: ['ai:agent:execute'], timeoutMs: 45_000 }),
 
   // Integration / Webhook outbound
+  def({
+    type: 'hubspot_contact_sync',
+    displayName: 'HubSpot Contact Sync',
+    description: 'Finds or upserts a CRM contact using an active tenant-owned HubSpot Service Key connection.',
+    category: 'integrations',
+    riskLevel: 'high',
+    requiredPermissions: ['integrations:execute'],
+    configSchema: {
+      type: 'object',
+      properties: {
+        connectionId: { type: 'string', minLength: 36, maxLength: 36 },
+        action: { type: 'string', enum: ['find_contact', 'upsert_contact'] },
+        email: { type: 'string' },
+        firstName: { type: 'string' },
+        lastName: { type: 'string' },
+        phone: { type: 'string' },
+        company: { type: 'string' }
+      },
+      required: ['connectionId', 'action', 'email']
+    }
+  }),
   def({ type: 'webhook_outbound', displayName: 'Outbound Webhook', description: 'Sends SSRF-checked signed webhook payload', category: 'communication', riskLevel: 'high', requiredPermissions: ['integrations:execute'] }),
   def({ type: 'webhook_respond', displayName: 'Webhook Respond', description: 'Sends synchronous HTTP response for webhook-triggered flow', category: 'logic', riskLevel: 'low' }),
   def({ type: 'wait_webhook', displayName: 'Wait for Webhook', description: 'Pauses until signed resume callback arrives', category: 'logic', riskLevel: 'low' }),

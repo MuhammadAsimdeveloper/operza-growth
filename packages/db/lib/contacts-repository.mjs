@@ -14,6 +14,8 @@ import { randomUUID } from 'node:crypto';
  * @param {any} row
  * @returns {any}
  */
+function isoTimeline(value) { return value?.toISOString?.() || value || null; }
+
 function normalizeContactRow(row) {
   if (!row) return null;
   const body = (typeof row.body === 'string') ? JSON.parse(row.body) : (row.body || {});
@@ -391,7 +393,7 @@ export function createContactsRepository() {
 
       // 2. Opportunities (from opportunities table)
       const oppRes = await tx.query(`
-        SELECT id, name, status, created_at
+        SELECT id, name, status, stage_id, custom_values, created_at, updated_at
         FROM opportunities
         WHERE contact_id = $1 AND agency_id = $2 AND location_id = $3
       `, [contactId, tx.agencyId, tx.locationId]).catch(() => ({ rows: [] }));
@@ -402,6 +404,35 @@ export function createContactsRepository() {
           date: opp.created_at?.toISOString?.() || opp.created_at,
           detail: `Opportunity: ${opp.name} (${opp.status || 'open'})`,
           recordId: opp.id
+        });
+        const values = typeof opp.custom_values === 'string' ? (() => { try { return JSON.parse(opp.custom_values); } catch { return {}; } })() : (opp.custom_values || {});
+        const transitions = Array.isArray(values._operzaStageTransitionEvidence) ? values._operzaStageTransitionEvidence : [];
+        for (const transition of transitions) {
+          events.push({
+            type: 'opportunity_stage_transition',
+            date: transition.completedAt || opp.updated_at || opp.created_at,
+            detail: `Deal moved to ${transition.toStageId || 'another stage'}`,
+            recordId: opp.id,
+            actorId: transition.actorId || null,
+            metadata: { fromStageId: transition.fromStageId || null, toStageId: transition.toStageId || null, completedChecklistIds: transition.completedChecklistIds || [] }
+          });
+        }
+      }
+
+      const normalizedTasks = await tx.query(`
+        SELECT id, title, status, due_date, completed_at, created_at, updated_at,
+               cadence_enrollment_id, cadence_step_id
+        FROM tasks
+        WHERE agency_id = $1 AND location_id = $2 AND contact_id = $3
+        ORDER BY created_at DESC LIMIT 200
+      `, [tx.agencyId, tx.locationId, contactId]).catch(() => ({ rows: [] }));
+      for (const task of (normalizedTasks.rows || [])) {
+        events.push({
+          type: 'task',
+          date: task.completed_at || task.updated_at || task.created_at,
+          detail: `Task: ${task.title || 'Untitled'} (${task.status || 'pending'})`,
+          recordId: task.id,
+          metadata: { dueDate: isoTimeline(task.due_date), cadenceEnrollmentId: task.cadence_enrollment_id || null, cadenceStepId: task.cadence_step_id || null }
         });
       }
 
@@ -433,7 +464,122 @@ export function createContactsRepository() {
         }
       }
 
-      // 4. Audit events from agency_audit_events
+      const conversations = await tx.query(`
+        SELECT id, channel, status, subject, last_message, last_message_at, created_at, updated_at
+        FROM conversations
+        WHERE agency_id=$1 AND location_id=$2 AND contact_id=$3
+        ORDER BY updated_at DESC LIMIT 100
+      `, [tx.agencyId, tx.locationId, contactId]).catch(() => ({ rows: [] }));
+      for (const conversation of (conversations.rows || [])) {
+        events.push({
+          type: 'conversation',
+          date: conversation.last_message_at || conversation.updated_at || conversation.created_at,
+          detail: `Conversation: ${conversation.subject || conversation.channel} (${conversation.status})`,
+          recordId: conversation.id,
+          metadata: { channel: conversation.channel }
+        });
+      }
+
+      const messages = await tx.query(`
+        SELECT id, conversation_id, channel, direction, sender_type, sender_name,
+               body, delivery_status, created_at
+        FROM messages
+        WHERE agency_id=$1 AND location_id=$2 AND contact_id=$3
+        ORDER BY created_at DESC LIMIT 200
+      `, [tx.agencyId, tx.locationId, contactId]).catch(() => ({ rows: [] }));
+      for (const message of (messages.rows || [])) {
+        events.push({
+          type: 'message',
+          date: message.created_at,
+          detail: `${message.direction === 'inbound' ? 'Received' : 'Sent'} ${message.channel} message: ${String(message.body || '').slice(0, 140)}`,
+          recordId: message.id,
+          metadata: { conversationId: message.conversation_id, channel: message.channel, senderType: message.sender_type, senderName: message.sender_name, deliveryStatus: message.delivery_status }
+        });
+      }
+
+      const appointments = await tx.query(`
+        SELECT id, title, status, starts_at, created_at
+        FROM appointments
+        WHERE agency_id=$1 AND location_id=$2 AND contact_id=$3
+        ORDER BY starts_at DESC LIMIT 100
+      `, [tx.agencyId, tx.locationId, contactId]).catch(() => ({ rows: [] }));
+      for (const appointment of (appointments.rows || [])) {
+        events.push({
+          type: 'appointment',
+          date: appointment.created_at || appointment.starts_at,
+          detail: `Appointment: ${appointment.title} (${appointment.status})`,
+          recordId: appointment.id,
+          metadata: { startsAt: isoTimeline(appointment.starts_at) }
+        });
+      }
+
+      const cadenceEvents = await tx.query(`
+        SELECT id, cadence_id, enrollment_id, event_type, actor_id, details, occurred_at
+        FROM sales_cadence_events
+        WHERE agency_id=$1 AND location_id=$2 AND contact_id=$3
+        ORDER BY occurred_at DESC LIMIT 200
+      `, [tx.agencyId, tx.locationId, contactId]).catch(() => ({ rows: [] }));
+      for (const event of (cadenceEvents.rows || [])) {
+        const details = typeof event.details === 'string' ? (() => { try { return JSON.parse(event.details); } catch { return {}; } })() : (event.details || {});
+        const detail = event.event_type === 'enrolled'
+          ? `Enrolled in cadence: ${details.cadenceName || 'Sales cadence'}`
+          : event.event_type === 'step_task_created'
+            ? `Cadence task created: ${details.stepId || 'Follow-up'}`
+            : event.event_type === 'step_completed'
+              ? `Cadence step completed: ${details.stepId || 'Follow-up'}`
+              : event.event_type === 'stopped'
+                ? `Cadence stopped: ${details.reason || 'exit condition'}`
+                : `Cadence ${event.event_type.replace(/_/g, ' ')}`;
+        events.push({
+          type: 'cadence',
+          date: event.occurred_at,
+          detail,
+          recordId: event.enrollment_id,
+          actorId: event.actor_id || null,
+          metadata: { cadenceId: event.cadence_id, eventType: event.event_type, ...details }
+        });
+      }
+
+      const integrationLinks = await tx.query(`
+        SELECT id, connection_id, external_record_id, external_record_type,
+               sync_status, sync_direction, last_synced_at
+        FROM integration_contact_links
+        WHERE agency_id=$1 AND location_id=$2 AND local_record_id=$3
+        ORDER BY last_synced_at DESC LIMIT 50
+      `, [tx.agencyId, tx.locationId, contactId]).catch(() => ({ rows: [] }));
+      for (const link of (integrationLinks.rows || [])) {
+        events.push({
+          type: 'integration',
+          date: link.last_synced_at,
+          detail: `Synced to external ${link.external_record_type || 'CRM record'} (${link.sync_status})`,
+          recordId: link.external_record_id,
+          metadata: {
+            connectionId: link.connection_id,
+            externalRecordId: link.external_record_id,
+            direction: link.sync_direction,
+            syncStatus: link.sync_status
+          }
+        });
+      }
+
+      const workflowLogs = await tx.query(`
+        SELECT id, execution_id, event_type, message, correlation_id, created_at
+        FROM workflow_execution_logs
+        WHERE agency_id=$1 AND location_id=$2
+          AND (metadata_json->>'contactId'=$3 OR metadata_json #>> '{contact,id}'=$3)
+        ORDER BY created_at DESC LIMIT 100
+      `, [tx.agencyId, tx.locationId, contactId]).catch(() => ({ rows: [] }));
+      for (const log of (workflowLogs.rows || [])) {
+        events.push({
+          type: 'workflow',
+          date: log.created_at,
+          detail: `Workflow: ${String(log.message || log.event_type || 'Execution activity').slice(0, 180)}`,
+          recordId: log.execution_id,
+          metadata: { eventType: log.event_type, correlationId: log.correlation_id }
+        });
+      }
+
+      // Audit events from agency_audit_events
       const auditRes = await tx.query(`
         SELECT id, action, details, created_at
         FROM agency_audit_events

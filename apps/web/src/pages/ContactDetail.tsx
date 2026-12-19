@@ -6,7 +6,7 @@ import { Modal } from '../components/Modal';
 import { Avatar, Badge, EmptyState, StatusBadge } from '../components/ui';
 import { useStore, CHANNEL_META, uid } from '../lib/store';
 import { currency, fullDate, relative, shortDate, timeOf } from '../lib/format';
-import { api } from '../lib/api';
+import { api, request } from '../lib/api';
 import type { Contact, ContactStatus } from '../lib/types';
 
 const TABS = ['overview', 'timeline', 'notes', 'tasks', 'deals', 'inbox'] as const;
@@ -23,6 +23,8 @@ export default function ContactDetail() {
   const [taskDraft, setTaskDraft] = useState('');
   const [timelineEvents, setTimelineEvents] = useState<any[]>([]);
   const [timelineLoading, setTimelineLoading] = useState(false);
+  const [hubspotSyncBusy, setHubspotSyncBusy] = useState(false);
+  const [hubspotSyncMessage, setHubspotSyncMessage] = useState('');
 
   const { data: profile360 } = useQuery<{ contact?: Contact } | null>({
     queryKey: ['crm', 'contact-360', id],
@@ -32,6 +34,12 @@ export default function ContactDetail() {
       if (!res.ok) return null;
       return res.json();
     },
+    staleTime: 20_000,
+  });
+
+  const { data: hubspotConnections } = useQuery<{ connections: Array<{ id: string; connectorId: string; status: string; accountLabel: string }> }>({
+    queryKey: ['integrations', 'connections', 'hubspot'],
+    queryFn: () => request('/api/integrations/v2/connections?connectorId=hubspot'),
     staleTime: 20_000,
   });
 
@@ -89,9 +97,28 @@ export default function ContactDetail() {
     setNoteDraft('');
   };
 
-  const contactTasks = state.tasks
-    .filter((t) => t.contactId === contact.id)
-    .sort((a, b) => Number(a.done) - Number(b.done) || a.dueAt.localeCompare(b.dueAt));
+  const activeHubSpotConnection = hubspotConnections?.connections?.find(
+    connection => connection.connectorId === 'hubspot' && connection.status === 'active'
+  );
+
+  const syncContactToHubSpot = async () => {
+    if (!activeHubSpotConnection || !contact.email) return;
+    setHubspotSyncBusy(true);
+    setHubspotSyncMessage('');
+    try {
+      const result = await request<{ synced: boolean; providerRecordId: string; operation: string }>(
+        `/api/integrations/v2/connections/${activeHubSpotConnection.id}/contacts/upsert`,
+        { method: 'POST', body: JSON.stringify({ contactId: contact.id }) }
+      );
+      setHubspotSyncMessage(`HubSpot contact ${result.operation}: ${result.providerRecordId}`);
+      const timeline = await api.contacts.getTimeline(contact.id);
+      if (timeline?.timeline && Array.isArray(timeline.timeline)) setTimelineEvents(timeline.timeline);
+    } catch (err: any) {
+      setHubspotSyncMessage(err?.message || 'HubSpot contact sync failed.');
+    } finally {
+      setHubspotSyncBusy(false);
+    }
+  };
 
   const addTask = () => {
     if (!taskDraft.trim()) return;
@@ -179,12 +206,22 @@ export default function ContactDetail() {
           <Link className="atlas-quick-action-button" to="/conversations" title="Open Unified Inbox & Support 2.0">
             <Icon name="message" size={13} /> Unified Inbox
           </Link>
+          {activeHubSpotConnection ? (
+            <button className="atlas-quick-action-button" disabled={hubspotSyncBusy || !contact.email} onClick={() => void syncContactToHubSpot()} title="Sync this contact to HubSpot CRM">
+              <Icon name="refresh" size={13} /> {hubspotSyncBusy ? 'Syncing…' : 'Sync HubSpot'}
+            </button>
+          ) : (
+            <Link className="atlas-quick-action-button" to="/integrations" title="Connect HubSpot CRM in the Integrations Hub">
+              <Icon name="plug" size={13} /> Connect HubSpot
+            </Link>
+          )}
           <button className="atlas-quick-action-button" onClick={() => setEditing(true)}>
             <Icon name="edit" size={13} /> Edit Profile
           </button>
         </div>
       </header>
 
+      {hubspotSyncMessage && <div role="status" className="hint" style={{ marginBottom: 10 }}>{hubspotSyncMessage}</div>}
       <section className="card-premium" style={{ padding: 20, marginBottom: 18 }}>
         <div className="row row--wrap" style={{ gap: 16 }}>
           <Avatar name={name} size="lg" />
@@ -318,19 +355,19 @@ export default function ContactDetail() {
                         className="avatar avatar--sm avatar--square"
                         style={{
                           background:
-                            evt.type === 'opportunity'
+                            ['opportunity', 'opportunity_stage_transition'].includes(evt.type)
                               ? 'var(--accent-soft)'
-                              : evt.type === 'task'
+                              : ['task', 'cadence'].includes(evt.type)
                               ? 'var(--green-soft)'
-                              : evt.type === 'audit'
+                              : ['audit', 'workflow'].includes(evt.type)
                               ? 'var(--amber-soft)'
                               : 'var(--surface-3)',
                           color:
-                            evt.type === 'opportunity'
+                            ['opportunity', 'opportunity_stage_transition'].includes(evt.type)
                               ? 'var(--accent)'
-                              : evt.type === 'task'
+                              : ['task', 'cadence'].includes(evt.type)
                               ? 'var(--green)'
-                              : evt.type === 'audit'
+                              : ['audit', 'workflow'].includes(evt.type)
                               ? 'var(--amber)'
                               : 'var(--text-1)',
                         }}
@@ -339,12 +376,24 @@ export default function ContactDetail() {
                           name={
                             evt.type === 'opportunity'
                               ? 'dollar'
+                              : evt.type === 'opportunity_stage_transition'
+                              ? 'kanban'
                               : evt.type === 'task'
                               ? 'check'
-                              : evt.type === 'note'
+                              : ['note', 'conversation', 'message'].includes(evt.type)
                               ? 'message'
+                              : evt.type === 'appointment'
+                              ? 'calendar'
+                              : evt.type === 'cadence'
+                              ? 'calendar'
+                              : evt.type === 'workflow'
+                              ? 'zap'
+                              : evt.type === 'integration'
+                              ? 'plug'
                               : evt.type === 'contact_created'
                               ? 'users'
+                              : evt.type === 'audit'
+                              ? 'shield'
                               : 'bell'
                           }
                           size={14}
@@ -353,7 +402,7 @@ export default function ContactDetail() {
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ fontSize: 13, fontWeight: 550 }}>{evt.detail}</div>
                         <div className="cell-sub" style={{ marginTop: 2 }}>
-                          <span style={{ textTransform: 'capitalize' }}>{evt.type.replace('_', ' ')}</span>
+                          <span style={{ textTransform: 'capitalize' }}>{evt.type.replace(/_/g, ' ')}</span>
                           {evt.date && ` · ${fullDate(evt.date)} (${relative(evt.date)})`}
                         </div>
                       </div>

@@ -14,6 +14,8 @@
 import { randomUUID } from 'node:crypto';
 import { createOpportunitiesRepository } from '../../../packages/db/lib/opportunities-repository.mjs';
 import { createPipelinesRepository } from '../../../packages/db/lib/pipelines-repository.mjs';
+import { createSalesCadencesRepository } from '../../../packages/db/lib/sales-cadences-repository.mjs';
+import { stopSalesCadencesInMemory } from '../../../packages/platform-core/src/sales-cadences.mjs';
 import { evaluateStageTransition } from '../../../packages/platform-core/src/pipeline-blueprints.mjs';
 import { resolveActorPolicyContext } from '../../../packages/db/lib/agency-access-policies-repository.mjs';
 import { runInTenantTx } from '../../../packages/db/lib/tenant-tx.mjs';
@@ -26,6 +28,7 @@ import {
 
 const opportunitiesRepo = createOpportunitiesRepository();
 const pipelinesRepo = createPipelinesRepository();
+const salesCadencesRepo = createSalesCadencesRepository();
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function isPlainObject(value) {
@@ -753,6 +756,13 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
           sendJson(res, 404, { error: 'Opportunity not found' });
           return true;
         }
+        const wasOpen = !['won', 'lost', 'closed'].includes(String(existing.status || '').toLowerCase());
+        const isNowClosed = ['won', 'lost', 'closed'].includes(String(updated.status || '').toLowerCase());
+        if (wasOpen && isNowClosed && updated.contactId) {
+          await runInTenantTx(pgPool, tenantCtx, tx =>
+            salesCadencesRepo.stopActiveForContact(tx, updated.contactId, 'deal_closed', actor?.user?.id || 'system')
+          );
+        }
 
         // Trigger workflow execution if stage changed
         const newStage = updated.stageId;
@@ -881,6 +891,15 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
 
     state.records.opportunities[index] = updated;
     if (typeof saveState === 'function') await saveState();
+    const wasOpen = !['won', 'lost', 'closed'].includes(String(previousRecord.status || '').toLowerCase());
+    const isNowClosed = ['won', 'lost', 'closed'].includes(String(updated.status || '').toLowerCase());
+    if (wasOpen && isNowClosed && updated.contactId) {
+      stopSalesCadencesInMemory(state, {
+        agencyId: agency.id, locationId: activeLocation.id,
+        contactId: updated.contactId, eventType: 'deal_closed', actorId: tenantCtx.actorId
+      });
+      if (typeof saveState === 'function') await saveState();
+    }
 
     const previousStage = previousRecord.stage || previousRecord.stageId;
     const newStage = updated.stage || updated.stageId;

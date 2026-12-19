@@ -522,6 +522,108 @@ export async function handleContactsRoutes(req, res, ctx) {
           timeline.push({ type: 'task', date: task.createdAt, detail: `Task: ${task.title} (${task.status})`, recordId: task.id });
         }
       }
+
+      for (const opp of (state.records.opportunities || [])) {
+        if (opp.contactId !== contactId) continue;
+        const evidence = Array.isArray(opp.customValues?._operzaStageTransitionEvidence)
+          ? opp.customValues._operzaStageTransitionEvidence : [];
+        for (const transition of evidence) {
+          timeline.push({
+            type: 'opportunity_stage_transition',
+            date: transition.completedAt || opp.updatedAt || opp.createdAt,
+            detail: `Deal moved to ${transition.toStageId || 'another stage'}`,
+            recordId: opp.id,
+            metadata: { fromStageId: transition.fromStageId || null, toStageId: transition.toStageId || null, completedChecklistIds: transition.completedChecklistIds || [] }
+          });
+        }
+      }
+
+      for (const conversation of (state.records.conversations || [])) {
+        if (conversation.contactId !== contactId || conversation.agencyId !== agency.id || conversation.locationId !== activeLocation.id) continue;
+        timeline.push({
+          type: 'conversation',
+          date: conversation.lastMessageAt || conversation.updatedAt || conversation.createdAt,
+          detail: `Conversation: ${conversation.subject || conversation.channel} (${conversation.status || 'open'})`,
+          recordId: conversation.id,
+          metadata: { channel: conversation.channel }
+        });
+        for (const message of (conversation.messages || [])) {
+          timeline.push({
+            type: 'message',
+            date: message.timestamp || message.createdAt,
+            detail: `${message.direction === 'inbound' || message.direction === 'in' ? 'Received' : 'Sent'} ${message.channel || conversation.channel} message: ${String(message.text || message.body || '').slice(0, 140)}`,
+            recordId: message.id,
+            metadata: { conversationId: conversation.id, channel: message.channel || conversation.channel, direction: message.direction }
+          });
+        }
+      }
+
+      for (const message of (state.records.messages || [])) {
+        if (message.contactId !== contactId || message.agencyId !== agency.id || message.locationId !== activeLocation.id) continue;
+        timeline.push({
+          type: 'message',
+          date: message.createdAt,
+          detail: `${message.direction === 'inbound' ? 'Received' : 'Sent'} ${message.channel || 'message'}: ${String(message.body || '').slice(0, 140)}`,
+          recordId: message.id,
+          metadata: { conversationId: message.conversationId || null, deliveryStatus: message.deliveryStatus || null }
+        });
+      }
+
+      for (const appointment of (state.records.appointments || [])) {
+        if (appointment.contactId === contactId && appointment.agencyId === agency.id && appointment.locationId === activeLocation.id) {
+          timeline.push({
+            type: 'appointment',
+            date: appointment.createdAt || appointment.startsAt,
+            detail: `Appointment: ${appointment.title || appointment.calendar || 'Meeting'} (${appointment.status || 'confirmed'})`,
+            recordId: appointment.id,
+            metadata: { startsAt: appointment.startsAt || null }
+          });
+        }
+      }
+
+      for (const event of (state.records.salesCadenceEvents || [])) {
+        if (event.contactId !== contactId || event.agencyId !== agency.id || event.locationId !== activeLocation.id) continue;
+        const detail = event.type === 'enrolled'
+          ? `Enrolled in cadence: ${event.details?.cadenceName || 'Sales cadence'}`
+          : event.type === 'step_task_created'
+            ? `Cadence task created: ${event.details?.stepId || 'Follow-up'}`
+            : event.type === 'step_completed'
+              ? `Cadence step completed: ${event.details?.stepId || 'Follow-up'}`
+              : event.type === 'stopped'
+                ? `Cadence stopped: ${event.details?.reason || 'exit condition'}`
+                : `Cadence ${String(event.type || 'updated').replace(/_/g, ' ')}`;
+        timeline.push({
+          type: 'cadence',
+          date: event.date || event.occurredAt,
+          detail,
+          recordId: event.enrollmentId,
+          metadata: { cadenceId: event.cadenceId, eventType: event.type, ...(event.details || {}) }
+        });
+      }
+
+      for (const link of (state.records.integrationContactLinks || [])) {
+        if (link.localRecordId !== contactId || link.agencyId !== agency.id || link.locationId !== activeLocation.id) continue;
+        timeline.push({
+          type: 'integration',
+          date: link.lastSyncedAt || link.updatedAt,
+          detail: `Synced to external ${link.externalRecordType || 'CRM record'} (${link.syncStatus || 'synced'})`,
+          recordId: link.externalRecordId,
+          metadata: { connectionId: link.connectionId, externalRecordId: link.externalRecordId, direction: link.syncDirection }
+        });
+      }
+
+      for (const run of [...(state.records.workflowExecutions || []), ...(state.records.workflowRuns || [])]) {
+        const context = run.triggerContext || run.trigger_context || {};
+        const runContactId = context.contactId || context.contact?.id || context.contact?.contactId;
+        if (runContactId !== contactId || run.agencyId !== agency.id || run.locationId !== activeLocation.id) continue;
+        timeline.push({
+          type: 'workflow',
+          date: run.updatedAt || run.createdAt,
+          detail: `Workflow: ${run.workflowName || run.workflow_name || run.name || 'Execution'} (${run.status || 'unknown'})`,
+          recordId: run.id,
+          metadata: { status: run.status, correlationId: run.correlationId || run.correlation_id || null }
+        });
+      }
       for (const note of (state.records.notes || [])) {
         if (note.contactId === contactId) {
           timeline.push({ type: 'note', date: note.createdAt, detail: `Note: ${(note.text || '').slice(0, 100)}`, recordId: note.id });

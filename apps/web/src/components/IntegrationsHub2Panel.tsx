@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Modal } from './Modal';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { request } from '../lib/api';
 import { Badge, EmptyState } from './ui';
@@ -55,6 +56,11 @@ export function IntegrationsHub2Panel() {
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('all');
   const [selectedConnector, setSelectedConnector] = useState<ConnectorSpec | null>(null);
+  const [connectOpen, setConnectOpen] = useState(false);
+  const [connectCredential, setConnectCredential] = useState('');
+  const [connectAccountLabel, setConnectAccountLabel] = useState('HubSpot CRM');
+  const [connectError, setConnectError] = useState('');
+  const [connectBusy, setConnectBusy] = useState(false);
 
   const { data: catalogData } = useQuery<{ connectors?: ConnectorSpec[] }>({
     queryKey: ['integrations', 'v2', 'catalog', category, search],
@@ -96,6 +102,43 @@ export function IntegrationsHub2Panel() {
   const handleTestConnection = async (id: string) => {
     await request(`/api/integrations/v2/connections/${id}/test`, { method: 'POST', body: '{}' });
     await queryClient.invalidateQueries({ queryKey: ['integrations', 'v2'] });
+  };
+
+  const connectHubSpot = async () => {
+    const token = connectCredential.trim();
+    if (!token) {
+      setConnectError('A HubSpot Service Key is required.');
+      return;
+    }
+    setConnectBusy(true);
+    setConnectError('');
+    try {
+      const created = await request<{ connection: IntegrationConn }>('/api/integrations/v2/connections', {
+        method: 'POST',
+        body: JSON.stringify({
+          connectorId: 'hubspot',
+          accountLabel: connectAccountLabel.trim() || 'HubSpot CRM',
+          credential: token,
+          config: {}
+        })
+      });
+      setConnectCredential('');
+      const result = await request<{ connection: IntegrationConn; verification: { verified: boolean; code?: string | null } }>(
+        `/api/integrations/v2/connections/${created.connection.id}/test`,
+        { method: 'POST', body: '{}' }
+      );
+      if (!result.verification.verified) {
+        throw new Error(result.verification.code || 'HubSpot credential verification failed.');
+      }
+      setConnectOpen(false);
+      await queryClient.invalidateQueries({ queryKey: ['integrations', 'v2'] });
+    } catch (err: any) {
+      setConnectCredential('');
+      setConnectError(err?.message || 'Could not connect HubSpot. Check the Service Key and permissions.');
+      await queryClient.invalidateQueries({ queryKey: ['integrations', 'v2'] });
+    } finally {
+      setConnectBusy(false);
+    }
   };
 
   const handleDisconnect = async (id: string) => {
@@ -149,9 +192,16 @@ export function IntegrationsHub2Panel() {
                 <div style={{ fontSize: 12, opacity: 0.78, marginBottom: 8 }}>{c.description}</div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11 }}>
                   <span>{c.triggers.length} triggers · {c.actions.length} actions</span>
-                  <button type="button" className="btn btn--ghost" onClick={() => { setSelectedConnector(c); setTab('specs'); }}>
-                    Inspect
-                  </button>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button type="button" className="btn btn--ghost" onClick={() => { setSelectedConnector(c); setTab('specs'); }}>
+                      Inspect
+                    </button>
+                    {c.id === 'hubspot' && (
+                      <button type="button" className="btn btn--primary" onClick={() => { setConnectError(''); setConnectOpen(true); }}>
+                        Connect
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             ))}
@@ -223,6 +273,45 @@ export function IntegrationsHub2Panel() {
         ) : (
           <div style={{ fontSize: 12, opacity: 0.75 }}>Select a connector from the Catalog tab to inspect its SDK 2.0 specification.</div>
         )
+      )}
+      {connectOpen && (
+        <Modal
+          title="Connect HubSpot CRM"
+          onClose={() => {
+            if (!connectBusy) {
+              setConnectCredential('');
+              setConnectOpen(false);
+            }
+          }}
+          footer={
+            <>
+              <button type="button" className="btn btn--ghost" disabled={connectBusy} onClick={() => { setConnectCredential(''); setConnectOpen(false); }}>
+                Cancel
+              </button>
+              <button type="button" className="btn btn--primary" disabled={connectBusy || !connectCredential.trim()} onClick={() => void connectHubSpot()}>
+                {connectBusy ? 'Verifying…' : 'Connect and verify'}
+              </button>
+            </>
+          }
+        >
+          <div className="field">
+            <label>Account label</label>
+            <input className="input" value={connectAccountLabel} onChange={event => setConnectAccountLabel(event.target.value)} placeholder="HubSpot CRM" />
+          </div>
+          <div className="field">
+            <label>HubSpot Service Key</label>
+            <input
+              className="input"
+              type="password"
+              autoComplete="new-password"
+              value={connectCredential}
+              onChange={event => setConnectCredential(event.target.value)}
+              placeholder="Paste your HubSpot Service Key"
+            />
+            <div className="hint">The token is sent to Operza once, stored in the encrypted server-side vault, and cleared from this form. Create it under Settings → Integrations → Service Keys. Grant only CRM contact read/write scopes. Service Keys support this data-sync connector; HubSpot webhooks require a different project-based app.</div>
+          </div>
+          {connectError && <div role="alert" className="hint" style={{ color: 'var(--danger, #dc2626)' }}>{connectError}</div>}
+        </Modal>
       )}
     </div>
   );
