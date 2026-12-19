@@ -32,6 +32,20 @@ function isPlainObject(value) {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
 }
 
+function preserveStageTransitionEvidence(existing, patch) {
+  if (!isPlainObject(patch?.customValues)) return patch?.customValues;
+  const customValues = {
+    ...(isPlainObject(existing?.customValues) ? existing.customValues : {}),
+    ...patch.customValues
+  };
+  // Transition evidence is server-owned, including during ordinary CRM edits.
+  delete customValues._operzaStageTransitionEvidence;
+  if (Array.isArray(existing?.customValues?._operzaStageTransitionEvidence)) {
+    customValues._operzaStageTransitionEvidence = existing.customValues._operzaStageTransitionEvidence;
+  }
+  return customValues;
+}
+
 function mergeStageTransitionEvidence(existing, patch, gate, { actorId, fromStageId, toStageId }) {
   const customValues = {
     ...(isPlainObject(existing?.customValues) ? existing.customValues : {}),
@@ -457,6 +471,9 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
 
     // A caller must not bypass Blueprint requirements by creating a deal
     // directly in a later configured stage instead of progressing through it.
+    if (isPlainObject(body.customValues)) {
+      body.customValues = preserveStageTransitionEvidence(null, body);
+    }
     const initialPipelineId = body.pipelineId || body.pipeline;
     let initialStageId = body.stageId || body.stage;
     if (initialPipelineId) {
@@ -652,6 +669,9 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
           return true;
         }
         previousStage = existing.stageId;
+        if (isPlainObject(body.customValues)) {
+          body.customValues = preserveStageTransitionEvidence(existing, body);
+        }
         const targetPipelineId = body.pipelineId || existing.pipelineId;
         const targetStageId = body.stageId || existing.stageId;
         const stageChanged = Boolean(targetStageId && (
@@ -775,6 +795,9 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
     }
 
     const previousRecord = { ...state.records.opportunities[index] };
+    if (isPlainObject(body.customValues)) {
+      body.customValues = preserveStageTransitionEvidence(previousRecord, body);
+    }
     const targetPipelineId = body.pipelineId || previousRecord.pipelineId || previousRecord.pipeline;
     const targetStageId = body.stageId || body.stage || previousRecord.stageId || previousRecord.stage;
     const stageChanged = Boolean(targetStageId && (

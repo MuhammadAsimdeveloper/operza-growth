@@ -374,3 +374,61 @@ test('Pipeline Blueprints also protect opportunity creation and fail closed for 
   assert.equal(unknownPipelineMove.getResult().body.code, 'PIPELINE_NOT_FOUND');
   assert.equal(state.records.opportunities[0].stageId, 'initial');
 });
+
+test('Pipeline transition evidence cannot be forged or erased by an ordinary opportunity update', async () => {
+  const agencyId = '11111111-1111-4111-8111-111111111111';
+  const locationId = '22222222-2222-4222-8222-222222222222';
+  const trustedEvidence = [{
+    fromStageId: 'lead',
+    toStageId: 'qualified',
+    actorId: 'trusted-operator',
+    completedAt: '2026-12-19T10:00:00.000Z',
+    completedChecklistIds: []
+  }];
+  const state = {
+    records: {
+      pipelines: [],
+      opportunities: [{
+        id: 'opp-evidence-1',
+        agencyId,
+        locationId,
+        pipelineId: 'default',
+        stageId: 'lead',
+        stage: 'Lead',
+        name: 'Evidence preservation',
+        value: 100,
+        status: 'open',
+        customValues: { _operzaStageTransitionEvidence: trustedEvidence, existing_note: 'keep this' }
+      }]
+    }
+  };
+  const exchange = createMockHttpExchange({
+    method: 'PUT',
+    url: '/api/crm/opportunities/opp-evidence-1',
+    body: {
+      customValues: {
+        new_note: 'ordinary user field edit',
+        _operzaStageTransitionEvidence: [{ actorId: 'attacker' }]
+      }
+    }
+  });
+  await handleOpportunitiesRoutes(exchange.req, exchange.res, {
+    state,
+    saveState: async () => {},
+    auditLog: () => {},
+    broadcast: () => {},
+    actor: { user: { id: 'user-1', role: 'owner' } },
+    agency: { id: agencyId },
+    activeLocation: { id: locationId },
+    pgPool: null,
+    pathname: '/api/crm/opportunities/opp-evidence-1',
+    method: 'PUT',
+    readBody: exchange.readBody,
+    sendJson: exchange.sendJson
+  });
+  const result = exchange.getResult();
+  assert.equal(result.status, 200);
+  assert.equal(result.body.customValues.new_note, 'ordinary user field edit');
+  assert.equal(result.body.customValues.existing_note, 'keep this');
+  assert.deepEqual(result.body.customValues._operzaStageTransitionEvidence, trustedEvidence);
+});
