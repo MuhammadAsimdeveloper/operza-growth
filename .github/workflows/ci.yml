@@ -7,10 +7,12 @@ on:
       - main
       - 'release/**'
       - 'feat/**'
+      - 'fix/**'
   pull_request:
     branches:
       - master
       - main
+      - 'feat/**'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
