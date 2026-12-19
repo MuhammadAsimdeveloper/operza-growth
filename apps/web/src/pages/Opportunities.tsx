@@ -152,6 +152,7 @@ export default function Opportunities() {
       setTransitionPrompt(null);
     } catch (err: any) {
       setBoardError(err?.message || 'The opportunity could not be updated.');
+      throw err;
     } finally {
       setSavingTransition(false);
     }
@@ -423,6 +424,10 @@ function AddDeal({
     value: number;
     status: 'open';
     owner: string;
+    source?: string;
+    closeDate?: string;
+    customValues?: Record<string, string>;
+    completedChecklist?: string[];
   }) => Promise<void>;
 }) {
   const { user } = useAuth();
@@ -431,8 +436,59 @@ function AddDeal({
   const [value, setValue] = useState('0');
   const [stage, setStage] = useState(stageId);
   const [owner, setOwner] = useState(user?.name || 'Operator');
+  const [source, setSource] = useState('');
+  const [closeDate, setCloseDate] = useState('');
+  const [customValues, setCustomValues] = useState<Record<string, string>>({});
+  const [completedChecklist, setCompletedChecklist] = useState<string[]>([]);
+  const [error, setError] = useState('');
 
-  const valid = name.trim().length > 0 && !isSaving;
+  const selectedStage = pipeline.stages.find((item: any) => item.id === stage) || pipeline.stages[0];
+  const requiredFields: string[] = selectedStage?.transitionRules?.requiredFields || [];
+  const requiredChecklist: any[] = (selectedStage?.transitionRules?.checklist || []).filter((item: any) => item.required !== false);
+
+  useEffect(() => {
+    setSource('');
+    setCloseDate('');
+    setCustomValues({});
+    setCompletedChecklist([]);
+    setError('');
+  }, [stage]);
+
+  const isFieldPresent = (field: string) => {
+    if (field === 'name') return Boolean(name.trim());
+    if (field === 'value') return Boolean(String(value).trim());
+    if (field === 'contactId') return Boolean(String(contactId).trim());
+    if (field === 'source') return Boolean(source.trim());
+    if (field === 'closeDate') return Boolean(closeDate.trim());
+    if (field.startsWith('customValues.')) return Boolean(String(customValues[field.slice('customValues.'.length)] || '').trim());
+    return false;
+  };
+  const valid = name.trim().length > 0
+    && !isSaving
+    && requiredFields.every(isFieldPresent)
+    && requiredChecklist.every((item: any) => completedChecklist.includes(item.id));
+
+  const save = async () => {
+    if (!valid) return;
+    try {
+      setError('');
+      await onSave({
+        name: name.trim(),
+        pipelineId: pipeline.id,
+        stageId: stage,
+        contactId,
+        value: Number(value) || 0,
+        status: 'open',
+        owner,
+        ...(source.trim() ? { source: source.trim() } : {}),
+        ...(closeDate ? { closeDate } : {}),
+        ...(Object.keys(customValues).length ? { customValues } : {}),
+        completedChecklist,
+      });
+    } catch (err: any) {
+      setError(err?.message || 'The opportunity could not be created.');
+    }
+  };
 
   return (
     <Modal
@@ -440,24 +496,8 @@ function AddDeal({
       onClose={onClose}
       footer={
         <>
-          <button className="btn" onClick={onClose}>
-            Cancel
-          </button>
-          <button
-            className="btn btn--primary"
-            disabled={!valid}
-            onClick={() =>
-              onSave({
-                name: name.trim(),
-                pipelineId: pipeline.id,
-                stageId: stage,
-                contactId,
-                value: Number(value) || 0,
-                status: 'open',
-                owner,
-              })
-            }
-          >
+          <button className="btn" onClick={onClose}>Cancel</button>
+          <button className="btn btn--primary" disabled={!valid} onClick={save}>
             {isSaving ? 'Creating...' : 'Create deal'}
           </button>
         </>
@@ -465,15 +505,15 @@ function AddDeal({
     >
       <div className="field">
         <label>Deal name</label>
-        <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Growth package — Acme" autoFocus />
+        <input className="input" value={name} onChange={(event) => setName(event.target.value)} placeholder="Growth package — Acme" autoFocus />
       </div>
       <div className="field">
         <label>Contact</label>
-        <select className="select" value={contactId} onChange={(e) => setContactId(e.target.value)}>
+        <select className="select" value={contactId} onChange={(event) => setContactId(event.target.value)}>
           <option value="">No contact selected</option>
-          {contacts.map((c: any) => (
-            <option key={c.id} value={c.id}>
-              {c.firstName} {c.lastName} {c.company ? `— ${c.company}` : ''}
+          {contacts.map((contact: any) => (
+            <option key={contact.id} value={contact.id}>
+              {contact.firstName} {contact.lastName} {contact.company ? `— ${contact.company}` : ''}
             </option>
           ))}
         </select>
@@ -481,30 +521,56 @@ function AddDeal({
       <div className="grid grid--2">
         <div className="field">
           <label>Value (USD)</label>
-          <input className="input" type="number" min="0" value={value} onChange={(e) => setValue(e.target.value)} />
+          <input className="input" type="number" min="0" value={value} onChange={(event) => setValue(event.target.value)} />
         </div>
         <div className="field">
           <label>Stage</label>
-          <select className="select" value={stage} onChange={(e) => setStage(e.target.value)}>
-            {pipeline.stages.map((s: any) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
+          <select className="select" value={stage} onChange={(event) => setStage(event.target.value)}>
+            {pipeline.stages.map((item: any) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
         </div>
       </div>
       <div className="field">
         <label>Owner</label>
-        <input className="input" value={owner} onChange={(e) => setOwner(e.target.value)} />
+        <input className="input" value={owner} onChange={(event) => setOwner(event.target.value)} />
       </div>
-      <div className="hint">
-        Workspace: {num(totalOpportunities)} opportunities across {totalPipelines} pipelines.
-      </div>
+      {requiredFields.filter((field) => !['name', 'value', 'contactId'].includes(field)).map((field) => (
+        <div className="field" key={field}>
+          <label>Required: {field.startsWith('customValues.') ? field.slice('customValues.'.length).replace(/_/g, ' ') : field}</label>
+          <input
+            className="input"
+            type={field === 'closeDate' ? 'date' : 'text'}
+            value={field === 'source' ? source : field === 'closeDate' ? closeDate : customValues[field.slice('customValues.'.length)] || ''}
+            onChange={(event) => {
+              if (field === 'source') setSource(event.target.value);
+              else if (field === 'closeDate') setCloseDate(event.target.value);
+              else setCustomValues((current) => ({ ...current, [field.slice('customValues.'.length)]: event.target.value }));
+            }}
+          />
+        </div>
+      ))}
+      {requiredChecklist.length > 0 && (
+        <div className="field">
+          <label>Stage checklist</label>
+          {requiredChecklist.map((item: any) => (
+            <label key={item.id} className="row" style={{ alignItems: 'center', gap: 10, margin: '8px 0' }}>
+              <input
+                type="checkbox"
+                checked={completedChecklist.includes(item.id)}
+                onChange={(event) => setCompletedChecklist((current) => event.target.checked
+                  ? [...current.filter((id) => id !== item.id), item.id]
+                  : current.filter((id) => id !== item.id))}
+              />
+              <span>{item.title}</span>
+            </label>
+          ))}
+        </div>
+      )}
+      <div className="hint">Workspace: {num(totalOpportunities)} opportunities across {totalPipelines} pipelines.</div>
+      {error && <div className="hint" role="alert" style={{ color: 'var(--danger, #dc2626)' }}>{error}</div>}
     </Modal>
   );
 }
-
 
 function PipelineBlueprintEditor({
   pipeline,
@@ -539,17 +605,17 @@ function PipelineBlueprintEditor({
       setError('Win probability must be between 0 and 100.');
       return;
     }
-    const requiredFields = requiredFieldsText.split(',').map((field) => field.trim()).filter(Boolean);
-    const checklist = checklistText.split('\\n').map((line) => line.trim()).filter(Boolean).map((line) => {
-      const separator = line.indexOf('|');
-      if (separator < 1) throw new Error('Use the format checklist-id | Checklist item.');
-      return {
-        id: line.slice(0, separator).trim(),
-        title: line.slice(separator + 1).trim(),
-        required: true,
-      };
-    });
     try {
+      const requiredFields = requiredFieldsText.split(',').map((field) => field.trim()).filter(Boolean);
+      const checklist = checklistText.split('\\n').map((line) => line.trim()).filter(Boolean).map((line) => {
+        const separator = line.indexOf('|');
+        if (separator < 1) throw new Error('Use the format checklist-id | Checklist item.');
+        return {
+          id: line.slice(0, separator).trim(),
+          title: line.slice(separator + 1).trim(),
+          required: true,
+        };
+      });
       setError('');
       await onSave(stageId, parsedProbability, requiredFields, checklist);
     } catch (err: any) {
