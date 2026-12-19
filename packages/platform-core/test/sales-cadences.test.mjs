@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {
   normalizeSalesCadence,
   buildCadenceTaskPlan,
-  getCadenceExitReason
+  getCadenceExitReason,
+  stopSalesCadencesInMemory
 } from '../src/sales-cadences.mjs';
 
 test('normalizes a bounded manual-first sales cadence definition', () => {
@@ -76,4 +77,36 @@ test('maps CRM events to cadence exit reasons only when configured', () => {
   assert.equal(getCadenceExitReason('appointment_booked', cadence.exitConditions), 'appointment_booked');
   assert.equal(getCadenceExitReason('opt_out', cadence.exitConditions), 'opt_out');
   assert.equal(getCadenceExitReason('unknown_event', cadence.exitConditions), null);
+});
+
+test('automatic cadence exit stops active enrollments and cancels only their generated tasks', () => {
+  const state = { records: {
+    salesCadences: [{
+      id: 'cadence-1', agencyId: 'agency-1', locationId: 'loc-1',
+      exitConditions: { onReply: true, onAppointmentBooked: false, onDealClosed: true, onOptOut: true }
+    }],
+    salesCadenceEnrollments: [
+      { id: 'enrollment-1', cadenceId: 'cadence-1', agencyId: 'agency-1', locationId: 'loc-1', contactId: 'contact-1', status: 'active' },
+      { id: 'enrollment-2', cadenceId: 'cadence-1', agencyId: 'agency-1', locationId: 'loc-1', contactId: 'contact-2', status: 'active' }
+    ],
+    tasks: [
+      { id: 'task-1', agencyId: 'agency-1', locationId: 'loc-1', cadenceEnrollmentId: 'enrollment-1', status: 'pending' },
+      { id: 'task-2', agencyId: 'agency-1', locationId: 'loc-1', cadenceEnrollmentId: 'enrollment-2', status: 'pending' }
+    ],
+    salesCadenceStepExecutions: [
+      { enrollmentId: 'enrollment-1', status: 'scheduled' },
+      { enrollmentId: 'enrollment-2', status: 'scheduled' }
+    ],
+    salesCadenceEvents: []
+  }};
+  const stopped = stopSalesCadencesInMemory(state, {
+    agencyId: 'agency-1', locationId: 'loc-1', contactId: 'contact-1',
+    eventType: 'contact_replied', actorId: 'webhook', now: '2026-12-20T12:00:00.000Z'
+  });
+  assert.equal(stopped.length, 1);
+  assert.equal(state.records.salesCadenceEnrollments[0].status, 'stopped');
+  assert.equal(state.records.salesCadenceEnrollments[1].status, 'active');
+  assert.equal(state.records.tasks[0].status, 'cancelled');
+  assert.equal(state.records.tasks[1].status, 'pending');
+  assert.equal(state.records.salesCadenceEvents[0].details.reason, 'contact_replied');
 });

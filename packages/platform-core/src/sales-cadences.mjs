@@ -126,3 +126,67 @@ export function getCadenceExitReason(eventType, exitConditions = {}) {
   if (!entry || exitConditions[entry[0]] === false) return null;
   return entry[1];
 }
+
+
+/**
+ * Zero-database fallback used only by the local JSON store. It mirrors the
+ * tenant-scoped repository's exit semantics and cancels only tasks generated
+ * by an active enrollment.
+ */
+export function stopSalesCadencesInMemory(state, {
+  agencyId,
+  locationId,
+  contactId,
+  eventType,
+  actorId = 'system',
+  now = new Date().toISOString()
+} = {}) {
+  if (!state?.records || !agencyId || !locationId || !contactId) return [];
+  const cadences = state.records.salesCadences || [];
+  const enrollments = state.records.salesCadenceEnrollments || [];
+  const stopped = [];
+
+  for (const enrollment of enrollments) {
+    if (
+      enrollment.agencyId !== agencyId || enrollment.locationId !== locationId
+      || enrollment.contactId !== contactId || enrollment.status !== 'active'
+    ) continue;
+    const cadence = cadences.find(item =>
+      item.id === enrollment.cadenceId && item.agencyId === agencyId && item.locationId === locationId
+    );
+    const reason = getCadenceExitReason(eventType, cadence?.exitConditions || {});
+    if (!reason) continue;
+
+    enrollment.status = 'stopped';
+    enrollment.stopReason = reason;
+    enrollment.stoppedAt = now;
+    enrollment.updatedAt = now;
+    for (const task of state.records.tasks || []) {
+      if (
+        task.agencyId === agencyId && task.locationId === locationId
+        && task.cadenceEnrollmentId === enrollment.id
+        && ['pending', 'in_progress'].includes(task.status)
+      ) {
+        task.status = 'cancelled';
+        task.updatedAt = now;
+      }
+    }
+    for (const step of state.records.salesCadenceStepExecutions || []) {
+      if (step.enrollmentId === enrollment.id && step.status === 'scheduled') {
+        step.status = 'cancelled';
+        step.updatedAt = now;
+      }
+    }
+    state.records.salesCadenceEvents = state.records.salesCadenceEvents || [];
+    state.records.salesCadenceEvents.push({
+      id: `cadence-event-${enrollment.id}-${eventType}-${now}`,
+      agencyId, locationId, cadenceId: enrollment.cadenceId,
+      enrollmentId: enrollment.id, contactId, opportunityId: enrollment.opportunityId || null,
+      type: 'stopped', actorId,
+      details: { reason, sourceEvent: eventType },
+      date: now
+    });
+    stopped.push(enrollment);
+  }
+  return stopped;
+}
