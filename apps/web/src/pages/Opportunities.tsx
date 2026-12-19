@@ -104,7 +104,8 @@ export default function Opportunities() {
   const avgDeal = openDeals.length ? totalOpen / openDeals.length : 0;
   const weightedForecast = openDeals.reduce((sum: number, deal: any) => {
     const stage = pipeline.stages.find((item: any) => item.id === deal.stageId);
-    const probability = Math.max(0, Math.min(100, Number(stage?.probability ?? 100)));
+    const rawProbability = Number(stage?.probability);
+    const probability = stage && Number.isFinite(rawProbability) ? Math.max(0, Math.min(100, rawProbability)) : 0;
     return sum + (deal.value * probability / 100);
   }, 0);
 
@@ -309,7 +310,7 @@ export default function Opportunities() {
                   </div>
                   <div className="column__total">{currency(value)}</div>
                   <div className="hint" style={{ margin: '2px 0 8px' }}>
-                    {Math.max(0, Math.min(100, Number(stage.probability ?? 100)))}% win probability
+                    {(Number.isFinite(Number(stage.probability)) ? Math.max(0, Math.min(100, Number(stage.probability))) : 0)}% win probability
                   </div>
                   <div className="column__list">
                     {stageDeals.map((d: any) => {
@@ -595,7 +596,7 @@ function PipelineBlueprintEditor({
     setProbability(String(selectedStage?.probability ?? 100));
     setRequiredFieldsText((selectedStage?.transitionRules?.requiredFields || []).join(', '));
     setChecklistText((selectedStage?.transitionRules?.checklist || [])
-      .map((item: any) => item.id + ' | ' + item.title).join('\\n'));
+      .map((item: any) => item.id + ' | ' + item.title).join(String.fromCharCode(10)));
     setError('');
   }, [stageId, selectedStage]);
 

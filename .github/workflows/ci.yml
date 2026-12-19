@@ -61,6 +61,9 @@ jobs:
       - name: Database Schema & Logic Unit Tests
         run: npm --workspace=@operza/db test
 
+      - name: API Domain & Route Contract Tests
+        run: npm --workspace=@operza/api test
+
       - name: API Boundary & Zapier Authorization Tests
         run: node --test apps/api/test/zapier-authz.test.mjs apps/api/test/zapier-endpoints.test.mjs
 

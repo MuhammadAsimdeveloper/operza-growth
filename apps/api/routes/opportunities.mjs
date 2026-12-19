@@ -507,8 +507,8 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
           toStageId: initialStageId
         });
       }
-      delete body.completedChecklist;
     }
+    delete body.completedChecklist;
 
     if (pgPool) {
       try {
