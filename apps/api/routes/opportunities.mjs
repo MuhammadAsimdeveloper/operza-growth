@@ -465,7 +465,7 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
         sendJson(res, 404, { error: 'Destination pipeline not found in this location', code: 'PIPELINE_NOT_FOUND' });
         return true;
       }
-      if (pipeline?.status === 'archived') {
+      if (String(pipeline?.status || '').toLowerCase() === 'archived') {
         sendJson(res, 409, { error: 'An archived pipeline cannot receive opportunities', code: 'PIPELINE_ARCHIVED' });
         return true;
       }
@@ -483,7 +483,7 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
           sendJson(res, 422, { error: 'Destination stage does not belong to this pipeline', code: 'PIPELINE_STAGE_NOT_FOUND' });
           return true;
         }
-        if (typeof targetStage === 'object' && targetStage.status === 'archived') {
+        if (typeof targetStage === 'object' && String(targetStage.status || '').toLowerCase() === 'archived') {
           sendJson(res, 409, { error: 'An archived pipeline stage cannot receive opportunities', code: 'PIPELINE_STAGE_ARCHIVED' });
           return true;
         }
@@ -664,7 +664,7 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
             sendJson(res, 404, { error: 'Destination pipeline not found in this location', code: 'PIPELINE_NOT_FOUND' });
             return true;
           }
-          if (pipeline?.status === 'archived') {
+          if (String(pipeline?.status || '').toLowerCase() === 'archived') {
             sendJson(res, 409, { error: 'An archived pipeline cannot receive opportunities', code: 'PIPELINE_ARCHIVED' });
             return true;
           }
@@ -676,7 +676,7 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
               sendJson(res, 422, { error: 'Destination stage does not belong to this pipeline', code: 'PIPELINE_STAGE_NOT_FOUND' });
               return true;
             }
-            if (typeof targetStage === 'object' && targetStage.status === 'archived') {
+            if (typeof targetStage === 'object' && String(targetStage.status || '').toLowerCase() === 'archived') {
               sendJson(res, 409, { error: 'An archived pipeline stage cannot receive opportunities', code: 'PIPELINE_STAGE_ARCHIVED' });
               return true;
             }
@@ -784,7 +784,7 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
 
     if (stageChanged) {
       const { pipeline, lookupRequired } = await findConfiguredPipeline(targetPipelineId);
-      if (pipeline?.status === 'archived') {
+      if (String(pipeline?.status || '').toLowerCase() === 'archived') {
         sendJson(res, 409, { error: 'An archived pipeline cannot receive opportunities', code: 'PIPELINE_ARCHIVED' });
         return true;
       }
@@ -796,7 +796,7 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
           sendJson(res, 422, { error: 'Destination stage does not belong to this pipeline', code: 'PIPELINE_STAGE_NOT_FOUND' });
           return true;
         }
-        if (typeof targetStage === 'object' && targetStage.status === 'archived') {
+        if (typeof targetStage === 'object' && String(targetStage.status || '').toLowerCase() === 'archived') {
           sendJson(res, 409, { error: 'An archived pipeline stage cannot receive opportunities', code: 'PIPELINE_STAGE_ARCHIVED' });
           return true;
         }

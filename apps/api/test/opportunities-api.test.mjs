@@ -268,7 +268,7 @@ test('Pipeline Blueprints block incomplete stage moves and record evidence only 
     method: 'PUT',
     url: `/api/crm/opportunities/${dealId}`,
     body: {
-      stageId: 'proposal',
+      stageId: 'Proposal',
       stage: 'Proposal',
       contactId: 'contact-1',
       customValues: {

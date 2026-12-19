@@ -247,7 +247,7 @@ export function createPipelinesRepository() {
         pipelineId: s.pipeline_id,
         name: s.name,
         position: Number(s.position) || 0,
-        probability: Number(s.probability ?? 100),
+        probability: Math.max(0, Math.min(100, Number.isFinite(Number(s.probability)) ? Number(s.probability) : 100)),
         status: s.status || 'active',
         transitionRules: normalizeTransitionRules(typeof s.transition_rules === 'string' ? JSON.parse(s.transition_rules) : (s.transition_rules ?? s.transitionRules)),
         createdAt: s.created_at?.toISOString?.() || s.created_at

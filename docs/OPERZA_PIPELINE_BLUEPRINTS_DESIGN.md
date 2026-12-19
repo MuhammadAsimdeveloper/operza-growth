@@ -42,11 +42,12 @@ Legacy stages without `transitionRules` remain valid and behave as having no ext
 
 For a stage change:
 1. Resolve the destination pipeline within the active agency/location.
-2. Resolve the destination stage and its transition rules.
-3. Evaluate required fields against the proposed opportunity state (existing state merged with the proposed patch).
-4. Validate the caller's completed checklist IDs against the configured checklist. Unknown IDs do not count.
-5. If requirements are unmet, return HTTP 409 with `PIPELINE_STAGE_REQUIREMENTS_NOT_MET`, the destination stage, missing fields and incomplete checklist items. Do not update the opportunity, emit a stage-change workflow event or dispatch an integration event.
-6. If requirements pass, update the opportunity and append a bounded transition evidence record to its existing `customValues`. Then emit the existing opportunity-stage event exactly once through the current route behavior.
+2. For deal creation, resolve the explicitly requested stage or default to the pipeline's first stage. For a stage change, resolve the requested destination stage.
+3. Resolve the destination stage's transition rules.
+4. Evaluate required fields against the proposed opportunity state (existing state merged with the proposed patch).
+5. Validate the caller's completed checklist IDs against the configured checklist. Unknown IDs do not count.
+6. If requirements are unmet, return HTTP 409 with `PIPELINE_STAGE_REQUIREMENTS_NOT_MET`, the destination stage, missing fields and incomplete checklist items. Do not update the opportunity, emit a stage-change workflow event or dispatch an integration event.
+7. If requirements pass, persist the opportunity and append a bounded transition evidence record to its existing `customValues`. Then emit the existing opportunity-stage event exactly once through the current route behavior.
 
 The in-memory development path and PostgreSQL TenantTx path must apply the same rule contract. If a pipeline is not persisted (the legacy `default` demo pipeline), preserve its existing behavior. When a persisted pipeline is present, an unknown destination stage is rejected.
 
@@ -69,7 +70,8 @@ Display raw open pipeline and weighted forecast as separate figures. Show each s
 - The active agency/location is resolved from the authenticated request context; never trust client-supplied tenant IDs.
 - Pipeline and opportunity records continue to use their existing tenant-scoped repositories and TenantTx/RLS path.
 - Stage rules are configuration, not permissions; they do not let a user bypass normal opportunity write permissions.
-- A blocked transition has no side effects.
+- A blocked creation or transition has no side effects.
+- A creation request that omits the stage is evaluated against the first configured stage.
 - Checklist evidence is an operator attestation, not cryptographic proof that an external meeting or action happened.
 - No outbound email/SMS/WhatsApp provider is invoked by this capability.
 
