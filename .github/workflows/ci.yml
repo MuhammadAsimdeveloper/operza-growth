@@ -69,7 +69,7 @@ jobs:
       - name: UI Primitives Unit Tests
         run: node --test packages/ui/test/ui.test.mjs
 
-      - name: Production Vite 6 / React 19 Build
+      - name: Production Vite 6 / React 18 Build
         run: npm run build
 
       - name: Marketing Astro Static Build
