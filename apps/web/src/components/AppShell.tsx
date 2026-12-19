@@ -90,6 +90,7 @@ function Sidebar({
         { to: '/opportunities', label: 'Opportunities & Kanban', icon: 'kanban' },
         { to: '/phone', label: 'Phone System & Softphone', icon: 'phone' },
         { to: '/calendars', label: 'Calendars & Booking', icon: 'calendar' },
+        { to: '/events', label: 'Events & Tickets', icon: 'ticket' },
         { to: '/tasks', label: 'Tasks & Follow-ups', icon: 'task' },
         { to: '/reputation', label: 'Reputation & Reviews', icon: 'star' },
         { to: '/smart-lists', label: 'Smart Lists & Segments', icon: 'sliders' },
@@ -119,7 +120,8 @@ function Sidebar({
       items: [
         { to: '/workflows', label: 'Visual Workflows (n8n)', icon: 'zap' },
         { to: '/copilot-inbox', label: 'Copilot AI Proposals', icon: 'check-circle' },
-        { to: '/ai-trainer', label: 'AI Bot Training (RAG)', icon: 'sparkles' },
+        { to: '/ai-studio', label: 'AI Agent Studio', icon: 'sparkles' },
+        { to: '/ai-trainer', label: 'AI Knowledge & Training', icon: 'book' },
         { to: '/links', label: 'Trigger Links & Hooks', icon: 'link' },
       ],
     },

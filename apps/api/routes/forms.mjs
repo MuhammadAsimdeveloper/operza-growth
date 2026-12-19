@@ -8,6 +8,7 @@ import { runInTenantTx } from '../../../packages/db/lib/tenant-tx.mjs';
 import { createFormsRepository } from '../../../packages/db/lib/forms-repository.mjs';
 import { createContactsRepository } from '../../../packages/db/lib/contacts-repository.mjs';
 import { createOpportunitiesRepository } from '../../../packages/db/lib/opportunities-repository.mjs';
+import { evaluateFormSubmission } from '../../../packages/platform-core/src/forms-scoring.mjs';
 
 import { checkActorPermission } from '../../../packages/platform-core/src/security/route-authz.mjs';
 
@@ -23,6 +24,30 @@ function stripTenantFields(body) {
   if (!body || typeof body !== 'object') return {};
   const { agencyId: _a, locationId: _l, ...rest } = body;
   return rest;
+}
+
+async function resolvePublishedForm({ slug, pgPool, state }) {
+  if (pgPool) {
+    const scope = await formsRepo.getPublicSlugScope(pgPool, slug);
+    if (!scope) return null;
+    const form = await runInTenantTx(pgPool, {
+      agencyId: scope.agencyId,
+      locationId: scope.locationId,
+      actorId: 'public-form-lookup'
+    }, tx => formsRepo.getForm(tx, {
+      agencyId: scope.agencyId,
+      locationId: scope.locationId,
+      id: scope.formId
+    }));
+    return form && form.status === 'published' && form.published ? form : null;
+  }
+
+  const normalized = String(slug || '').trim().toLowerCase();
+  return (state.records?.forms || []).find(form =>
+    (String(form.publicSlug || form.slug || '').toLowerCase() === normalized ||
+      String(form.id || '').toLowerCase() === normalized) &&
+    (form.status === 'published' || form.published === true)
+  ) || null;
 }
 
 function validateSubmissionFields(form, answers) {
@@ -71,10 +96,7 @@ export async function handleFormsRoutes(req, res, ctx) {
   // ── 1. Public Form Lookup ─────────────────────────────────────────────────
   if (method === 'GET' && pathname.startsWith('/api/forms/public/')) {
     const slug = pathname.replace('/api/forms/public/', '').trim();
-    const form = (state.records?.forms || []).find(
-      f => (f.publicSlug === slug || f.slug === slug || f.id === slug) &&
-           (f.status === 'published' || f.published === true)
-    );
+    const form = await resolvePublishedForm({ slug, pgPool, state });
     if (!form) {
       sendJson(res, 404, { error: 'Form not found or unpublished' });
       return true;
@@ -82,6 +104,7 @@ export async function handleFormsRoutes(req, res, ctx) {
     sendJson(res, 200, {
       id: form.id,
       name: form.name,
+      kind: form.kind || 'form',
       fields: form.fields,
       description: form.description,
       completion: form.completion
@@ -92,10 +115,7 @@ export async function handleFormsRoutes(req, res, ctx) {
   // ── 2. Public Form Submission Ingress ─────────────────────────────────────
   if (method === 'POST' && pathname.startsWith('/api/forms/submit/')) {
     const slug = pathname.replace('/api/forms/submit/', '').trim();
-    const form = (state.records?.forms || []).find(
-      f => (f.publicSlug === slug || f.slug === slug || f.id === slug) &&
-           (f.status === 'published' || f.published === true)
-    );
+    const form = await resolvePublishedForm({ slug, pgPool, state });
     if (!form) {
       sendJson(res, 404, { error: 'Form not found or unpublished' });
       return true;
@@ -108,11 +128,26 @@ export async function handleFormsRoutes(req, res, ctx) {
     }
 
     const answers = body.answers || {};
-    const validationError = validateSubmissionFields(form, answers);
-    if (validationError) {
-      sendJson(res, 400, { error: validationError, code: 'FORM_VALIDATION_FAILED' });
+    const evaluation = evaluateFormSubmission(form, answers);
+    if (!evaluation.valid) {
+      sendJson(res, 400, {
+        error: evaluation.errors[0]?.message || 'Submission validation failed.',
+        code: 'FORM_VALIDATION_FAILED',
+        details: evaluation.errors
+      });
       return true;
     }
+    const quizResult = form.kind === 'quiz'
+      ? {
+          score: evaluation.score,
+          maxScore: evaluation.maxScore,
+          passed: evaluation.passed,
+          percentage: evaluation.percentage,
+          visibleFieldIds: evaluation.visibleFieldIds,
+          categoryScores: evaluation.categoryScores,
+          resultTier: evaluation.resultTier
+        }
+      : null;
 
     // Derive tenant context strictly from server-side published form record
     const formAgencyId = form.agencyId;
@@ -221,7 +256,11 @@ export async function handleFormsRoutes(req, res, ctx) {
           formId: form.id,
           contactId,
           answers,
-          metadata: { source: body.source || 'web_form', submittedBy: 'public' }
+          metadata: {
+            source: body.source || 'web_form',
+            submittedBy: 'public',
+            ...(quizResult ? { quizResult } : {})
+          }
         });
 
         await opportunitiesRepo.create(tx, {
@@ -252,6 +291,7 @@ export async function handleFormsRoutes(req, res, ctx) {
       phone,
       company,
       answers,
+      ...(quizResult ? { quizResult } : {}),
       source: body.source || 'web_form',
       status: 'new',
       submittedAt: new Date().toISOString(),
@@ -297,7 +337,8 @@ export async function handleFormsRoutes(req, res, ctx) {
       message: 'Thank you! Submission received.',
       submissionId,
       contactId,
-      completion: form.completion || { type: 'message', message: 'Thank you for your submission!' }
+      completion: form.completion || { type: 'message', message: 'Thank you for your submission!' },
+      ...(quizResult ? { quizResult } : {})
     });
     return true;
   }

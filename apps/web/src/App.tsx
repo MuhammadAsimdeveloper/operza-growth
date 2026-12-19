@@ -26,6 +26,7 @@ const Login = lazy(() => import('./pages/Login'));
 const Signup = lazy(() => import('./pages/Signup'));
 const PublicForm = lazy(() => import('./pages/PublicForm'));
 const PublicBooking = lazy(() => import('./pages/PublicBooking'));
+const PublicEvent = lazy(() => import('./pages/PublicEvent'));
 const PublicCheckout = lazy(() => import('./pages/PublicCheckout'));
 const PublicReview = lazy(() => import('./pages/PublicReview'));
 const PublicPortal = lazy(() => import('./pages/PublicPortal'));
@@ -41,6 +42,7 @@ const Snapshots = lazy(() => import('./pages/Snapshots'));
 const Snippets = lazy(() => import('./pages/Snippets'));
 const SubAccounts = lazy(() => import('./pages/SubAccounts'));
 const Calendars = lazy(() => import('./pages/Calendars'));
+const Events = lazy(() => import('./pages/Events'));
 const Contacts = lazy(() => import('./pages/Contacts'));
 const ContactDetail = lazy(() => import('./pages/ContactDetail'));
 const Tasks = lazy(() => import('./pages/Tasks'));
@@ -76,6 +78,7 @@ const Reporting = lazy(() => import('./pages/Reporting'));
 const Settings = lazy(() => import('./pages/Settings'));
 const Integrations = lazy(() => import('./pages/Integrations'));
 const AiTrainer = lazy(() => import('./pages/AiTrainer'));
+const AiStudio = lazy(() => import('./pages/AiStudio'));
 const Developers = lazy(() => import('./pages/Developers'));
 const Branding = lazy(() => import('./pages/Branding'));
 const ConsentLedger = lazy(() => import('./pages/ConsentLedger'));
@@ -146,6 +149,7 @@ export default function App() {
         <Route path="/signup" element={<Signup />} />
         <Route path="/f/:slug" element={<PublicForm />} />
         <Route path="/book/:id" element={<PublicBooking />} />
+        <Route path="/event/:slug" element={<PublicEvent />} />
         <Route path="/pay/:slug" element={<PublicCheckout />} />
         <Route path="/review/:id" element={<PublicReview />} />
         <Route path="/portal/:contactId" element={<PublicPortal />} />
@@ -171,6 +175,7 @@ export default function App() {
           <Route path="phone" element={<PhoneSystem />} />
           <Route path="snippets" element={<Snippets />} />
           <Route path="calendars" element={<Calendars />} />
+          <Route path="events" element={<Events />} />
           <Route path="contacts" element={<Contacts />} />
           <Route path="contacts/:id" element={<ContactDetail />} />
           <Route path="tasks" element={<Tasks />} />
@@ -214,6 +219,7 @@ export default function App() {
           <Route path="snapshots" element={<Snapshots />} />
           <Route path="integrations" element={<Integrations />} />
           <Route path="ai-trainer" element={<AiTrainer />} />
+          <Route path="ai-studio" element={<AiStudio />} />
           <Route path="developers" element={<Developers />} />
           <Route path="branding" element={<Branding />} />
           <Route path="consent-ledger" element={<ConsentLedger />} />

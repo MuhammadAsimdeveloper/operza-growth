@@ -106,6 +106,21 @@ const DEFAULT_MODEL_CATALOG = Object.freeze([
       audioOutput: false
     },
     pricingMicrocentsPer1k: { input: 0, output: 0 }
+  },
+  {
+    id: 'operza-deterministic-v1',
+    provider: 'local_embedded',
+    contextWindow: 32768,
+    capabilities: {
+      textGeneration: true,
+      structuredOutput: true,
+      toolCalling: true,
+      streaming: false,
+      embeddings: false,
+      audioInput: false,
+      audioOutput: false
+    },
+    pricingMicrocentsPer1k: { input: 0, output: 0 }
   }
 ]);
 
@@ -175,6 +190,8 @@ export function createAiProviderGateway({ providers = [], models = DEFAULT_MODEL
           providerStatus: p ? p.status : PROVIDER_STATUSES.NOT_CONFIGURED,
           available: Boolean(
             p &&
+            typeof p.complete === 'function' &&
+            p.capabilities.textGeneration &&
             p.status !== PROVIDER_STATUSES.NOT_CONFIGURED &&
             p.status !== PROVIDER_STATUSES.DISABLED &&
             p.status !== PROVIDER_STATUSES.TEMPORARILY_UNAVAILABLE

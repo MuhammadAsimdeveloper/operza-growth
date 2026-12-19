@@ -58,16 +58,32 @@ import { handleOpportunitiesRoutes } from './routes/opportunities.mjs';
 import { handleSchedulingRoutes } from './routes/scheduling.mjs';
 import { handleWorkflowsRoutes } from './routes/workflows.mjs';
 import { handleIntegrations2Routes } from './routes/integrations2.mjs';
+import { handleAi2Routes } from './routes/ai2.mjs';
+import { handleWorkflows2Routes } from './routes/workflows2.mjs';
+import { handleAnalytics2Routes } from './routes/analytics2.mjs';
+import { handleEngagement2Routes } from './routes/engagement2.mjs';
+import { handleCommerce2Routes } from './routes/commerce2.mjs';
+import { handleSites2Routes } from './routes/sites2.mjs';
+import { handleMarketplace2Routes } from './routes/marketplace2.mjs';
+import { handlePortal2Routes } from './routes/portal2.mjs';
+import { handleSupport2Routes } from './routes/support2.mjs';
+import { handleEventsRoutes } from './routes/events.mjs';
 import { handlePipelinesRoutes } from './routes/pipelines.mjs';
 import { createAiPlatformRoutes } from './routes/ai.mjs';
 import { createDomainsRoutes } from './routes/domains.mjs';
 import { createPhase7Routes } from './routes/phase7.mjs';
 import { createGdprRoutes } from './routes/gdpr.mjs';
+import { checkActorPermission } from '../../packages/platform-core/src/security/route-authz.mjs';
 import { validateFileSignature, createClamAvScanner } from '../../packages/platform-core/src/security/upload-scanner.mjs';
+import { createObjectStorageFromEnv, createTenantMediaObjectKey } from '../../packages/platform-core/src/storage/s3-compatible-object-store.mjs';
+import { verifySendGridEventSignature, normaliseSendGridEvent } from '../../packages/platform-core/src/communications/sendgrid-webhook.mjs';
+import { runInTenantTx } from '../../packages/db/lib/tenant-tx.mjs';
 import { createAiProviderGateway, PROVIDER_STATUSES } from '../../packages/platform-core/src/ai/provider-gateway.mjs';
 import { createAiCostGovernance } from '../../packages/platform-core/src/ai/cost-governance.mjs';
 import { createAiToolRegistry, TOOL_RISK_CLASSES } from '../../packages/platform-core/src/ai/tool-registry-v2.mjs';
 import { createVoiceAiSessionManager } from '../../packages/platform-core/src/ai/voice-streaming.mjs';
+import { createBoundedAgentRuntime } from '../../packages/platform-core/src/ai/agent-runtime.mjs';
+import { EmbeddedOfflineProvider } from '../../packages/platform-core/src/llm-runtime/providers/embedded-offline.mjs';
 import { handleFunnelsRoutes } from './routes/funnels.mjs';
 import { handlePaymentsRoutes } from './routes/payments.mjs';
 import { handleConversationsRoutes, recordInboundOptOut } from './routes/conversations.mjs';
@@ -133,13 +149,84 @@ const aiPlatformGateway = createAiProviderGateway({
 const aiToolRegistry = createAiToolRegistry({
   auditSink: (evt) => auditLog(evt.event, { user: { id: evt.actorId } }, evt)
 });
+const embeddedAgentProvider = new EmbeddedOfflineProvider();
+aiPlatformGateway.registerProvider({
+  id: 'local_embedded',
+  name: 'Operza Embedded Offline Runtime',
+  configured: true,
+  status: PROVIDER_STATUSES.SANDBOX_VERIFIED,
+  capabilities: {
+    textGeneration: true,
+    structuredOutput: true,
+    toolCalling: true,
+    streaming: false,
+    embeddings: true
+  },
+  complete: async (messages, options = {}) => {
+    const completion = await embeddedAgentProvider.complete(messages, options);
+    return {
+      content: completion.text || '',
+      toolCalls: Array.isArray(completion.toolCalls) ? completion.toolCalls : [],
+      usage: {
+        inputTokens: completion.usage?.promptTokens || 0,
+        outputTokens: completion.usage?.completionTokens || 0
+      }
+    };
+  }
+});
+const openAiAgentProvider = defaultLLMRuntime.getProvider('openai');
+if (process.env.OPENAI_API_KEY && openAiAgentProvider) {
+  aiPlatformGateway.registerProvider({
+    id: 'openai',
+    name: 'OpenAI',
+    configured: true,
+    status: PROVIDER_STATUSES.CONFIGURED,
+    capabilities: {
+      textGeneration: true,
+      structuredOutput: true,
+      toolCalling: true,
+      streaming: true,
+      audioInput: true,
+      audioOutput: true
+    },
+    complete: async (messages, options = {}) => {
+      const completion = await openAiAgentProvider.complete(messages, options);
+      return {
+        content: completion.text || '',
+        toolCalls: Array.isArray(completion.toolCalls) ? completion.toolCalls : [],
+        usage: {
+          inputTokens: completion.usage?.prompt_tokens || completion.usage?.inputTokens || 0,
+          outputTokens: completion.usage?.completion_tokens || completion.usage?.outputTokens || 0
+        }
+      };
+    }
+  });
+}
 aiToolRegistry.registerTool({
   id: 'crm.search_contacts',
   name: 'Search CRM Contacts',
   description: 'Read-only contact lookup',
   inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
   riskClass: TOOL_RISK_CLASSES.READ_ONLY,
-  handler: async ({ query }) => ({ query, results: [] })
+  handler: async ({ query }, tenant) => {
+    const normalized = String(query || '').trim().toLowerCase();
+    state.records.contacts = state.records.contacts || [];
+    const matches = state.records.contacts
+      .filter(contact =>
+        contact.agencyId === tenant.agencyId &&
+        contact.locationId === tenant.locationId &&
+        (!normalized || `${contact.firstName || ''} ${contact.lastName || ''} ${contact.email || ''} ${contact.company || ''}`.toLowerCase().includes(normalized))
+      )
+      .slice(0, 20)
+      .map(contact => ({
+        id: contact.id,
+        firstName: contact.firstName || '',
+        lastName: contact.lastName || '',
+        email: contact.email || '',
+        company: contact.company || ''
+      }));
+    return { query, count: matches.length, results: matches };
+  }
 });
 aiToolRegistry.registerTool({
   id: 'finance.issue_refund',
@@ -150,6 +237,11 @@ aiToolRegistry.registerTool({
   requiredRole: 'admin',
   requiresApproval: true,
   handler: async ({ invoiceId, amountCents }) => ({ invoiceId, amountCents, status: 'refund_proposed' })
+});
+const aiBoundedRuntime = createBoundedAgentRuntime({
+  providerGateway: aiPlatformGateway,
+  toolRegistry: aiToolRegistry,
+  costGovernance: aiCostGovernance
 });
 const aiVoiceManager = createVoiceAiSessionManager({ costGovernance: aiCostGovernance });
 const copilotRag = new RAGEngine();
@@ -297,6 +389,7 @@ const port = Number(process.env.PORT || 4000);
 const host = process.env.HOST || '0.0.0.0';
 const dataFile = path.resolve(root, process.env.DATA_FILE || './data/store.json');
 const dataDir = path.dirname(dataFile);
+const mediaObjectStorage = createObjectStorageFromEnv();
 const isProd = process.env.NODE_ENV === 'production';
 if (isStagingOrProd) {
   if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET === 'operza-local-development-secret-key-32chars' || process.env.SESSION_SECRET.length < 32) {
@@ -309,6 +402,7 @@ const secret = String(process.env.SESSION_SECRET || 'operza-local-development-se
 const STRIPE_WEBHOOK_SECRET = process.env.STRIPE_WEBHOOK_SECRET || '';
 const TWILIO_AUTH_TOKEN = process.env.TWILIO_AUTH_TOKEN || '';
 const SENDGRID_WEBHOOK_KEY = process.env.SENDGRID_WEBHOOK_KEY || '';
+const SENDGRID_WEBHOOK_PUBLIC_KEY = process.env.SENDGRID_WEBHOOK_PUBLIC_KEY || SENDGRID_WEBHOOK_KEY;
 
 // ─── Collections Schema ───────────────────────────────────────────────
 const collections = Object.freeze({
@@ -334,7 +428,7 @@ const collections = Object.freeze({
   reviewRequests: { label: 'Review Requests', required: ['contactId'], fields: ['contactId','channel','message','scheduledAt','sentAt','status','createdAt'] },
   courses: { label: 'Memberships', required: ['name'], fields: ['name','title','status','members','lessons','description','price','published','curriculum','kind'] },
   notes: { label: 'Notes', required: ['text'], fields: ['text','contactId','createdBy'] },
-  socialPosts: { label: 'Social Posts', required: ['body'], fields: ['body','platforms','status','scheduledAt','likes','comments'] },
+  socialPosts: { label: 'Social Posts', required: ['body'], fields: ['body','platforms','status','scheduledAt','likes','comments','imageUrl','link','publishedAt'] },
   subscriptions: { label: 'Subscriptions', required: ['plan', 'amount'], fields: ['plan','amount','interval','status','renewsAt','contactId'] },
   documents: { label: 'Documents', required: ['name'], fields: ['name','title','kind','value','status','contactId','signedAt','signerName','pdfUrl','updatedAt'] },
   triggerLinks: { label: 'Trigger Links', required: ['name','targetUrl','slug'], fields: ['name','targetUrl','slug','workflowId','clicks','lastClickAt'] },
@@ -3712,22 +3806,95 @@ const server = createServer(async (req, res) => {
       if (!/^[a-zA-Z0-9_-]{3,80}$/.test(fileId)) {
         return sendJson(res, 400, { error: 'Invalid media file identifier', code: 'INVALID_MEDIA_ID' });
       }
-      const fileRecord = (state.records.media || []).find(m => m.id === fileId);
+      let fileRecord = null;
+      if (pgPool) {
+        try {
+          // Public URLs resolve only a random UUID to tenant scope. Full metadata is
+          // fetched separately inside that tenant's RLS transaction.
+          const publicIndex = await pgPool.query(
+            'SELECT agency_id, location_id FROM media_public_index WHERE asset_id=$1 LIMIT 1',
+            [fileId]
+          );
+          const scope = publicIndex.rows[0];
+          if (scope) {
+            const metadata = await runInTenantTx(pgPool, {
+              agencyId: scope.agency_id,
+              locationId: scope.location_id,
+              actorId: 'public-media-read'
+            }, tx => tx.query(
+              `SELECT id, agency_id, location_id, name, kind, folder, mime_type,
+                      size_bytes, sha256, object_key, storage_provider, scan_status,
+                      publicly_accessible, created_at
+               FROM media_assets
+               WHERE agency_id=$1 AND location_id=$2 AND id=$3
+                 AND publicly_accessible=true
+               LIMIT 1`,
+              [tx.agencyId, tx.locationId, fileId]
+            ));
+            const row = metadata.rows[0];
+            if (row) {
+              fileRecord = {
+                id: row.id,
+                agencyId: row.agency_id,
+                locationId: row.location_id,
+                name: row.name,
+                kind: row.kind,
+                folder: row.folder,
+                mimeType: row.mime_type,
+                sizeKb: Math.max(1, Math.ceil(Number(row.size_bytes || 0) / 1024)),
+                sha256: row.sha256,
+                objectKey: row.object_key,
+                storageProvider: row.storage_provider,
+                scanStatus: row.scan_status,
+                publiclyAccessible: row.publicly_accessible,
+                uploadedAt: row.created_at
+              };
+            }
+          }
+        } catch (error) {
+          auditLog('media.metadata_read_failed', null, { assetId: fileId, code: error.code || 'MEDIA_METADATA_ERROR' });
+          return sendJson(res, 503, { error: 'Media metadata is temporarily unavailable.', code: 'MEDIA_METADATA_UNAVAILABLE' });
+        }
+      }
+      // Legacy state fallback is retained for pre-migration local assets only.
+      if (!fileRecord) {
+        const legacy = (state.records.media || []).find(m =>
+          m.id === fileId && m.publiclyAccessible !== false
+        ) || null;
+        // Once PostgreSQL is enabled, cached S3 metadata must never override the
+        // authoritative public index: another API instance may have revoked/deleted it.
+        if (legacy && (!pgPool || legacy.storageProvider !== 's3-compatible')) {
+          fileRecord = legacy;
+        }
+      }
       if (fileRecord?.scanStatus && fileRecord.scanStatus !== 'clean') {
         return sendJson(res, 403, { error: 'Media asset is quarantined or failed malware scan', code: 'MEDIA_QUARANTINED' });
       }
-
-      const MEDIA_STORAGE_DIR = path.join(dataDir, 'media');
-      const filePath = path.join(MEDIA_STORAGE_DIR, `${fileId}.bin`);
+      if (!fileRecord) return sendJson(res, 404, { error: 'Media asset not found', code: 'MEDIA_NOT_FOUND' });
 
       let fileBuffer = null;
-      try {
-        fileBuffer = await readFile(filePath);
-      } catch (err) {
-        // Fall back to state.mediaFiles if in memory from older sessions
-        const stored = (state.mediaFiles || {})[fileId];
-        if (stored) {
-          fileBuffer = Buffer.isBuffer(stored.data) ? stored.data : Buffer.from(stored.data);
+      if (fileRecord.storageProvider === 's3-compatible') {
+        const expectedPrefix = `agencies/${fileRecord.agencyId}/locations/${fileRecord.locationId}/media/${fileId}.`;
+        if (!mediaObjectStorage || typeof fileRecord.objectKey !== 'string' || !fileRecord.objectKey.startsWith(expectedPrefix)) {
+          return sendJson(res, 503, { error: 'Tenant media object storage is unavailable or its key is invalid.', code: 'MEDIA_OBJECT_STORAGE_UNAVAILABLE' });
+        }
+        try {
+          fileBuffer = await mediaObjectStorage.getObject({ key: fileRecord.objectKey });
+        } catch (error) {
+          auditLog('media.object_read_failed', null, { assetId: fileId, code: error.code || 'OBJECT_STORAGE_ERROR' });
+          return sendJson(res, 502, { error: 'Media object could not be retrieved.', code: 'MEDIA_OBJECT_READ_FAILED' });
+        }
+      } else {
+        const MEDIA_STORAGE_DIR = path.join(dataDir, 'media');
+        const filePath = path.join(MEDIA_STORAGE_DIR, `${fileId}.bin`);
+        try {
+          fileBuffer = await readFile(filePath);
+        } catch (err) {
+          // Legacy development-only fallback for assets stored before object storage.
+          const stored = (state.mediaFiles || {})[fileId];
+          if (stored) {
+            fileBuffer = Buffer.isBuffer(stored.data) ? stored.data : Buffer.from(stored.data);
+          }
         }
       }
 
@@ -4237,45 +4404,205 @@ const server = createServer(async (req, res) => {
       return sendJson(res, 200, { received: true, messageSid, deliveryStatus });
     }
 
-    // SendGrid Event Webhook (delivered, bounce, spamreport, unsubscribe)
+    // SendGrid Event Webhook — signed, tenant-correlated, idempotent delivery ledger.
     if (method === 'POST' && pathname === '/api/webhooks/sendgrid/events') {
       const rawBody = await readRawBody(req);
-      let events = [];
+      if (!SENDGRID_WEBHOOK_PUBLIC_KEY) {
+        return sendJson(res, 503, {
+          error: 'SendGrid signed event verification is not configured. Set SENDGRID_WEBHOOK_PUBLIC_KEY.',
+          code: 'WEBHOOK_PUBLIC_KEY_REQUIRED'
+        });
+      }
+
+      const verification = verifySendGridEventSignature({
+        rawBody,
+        signature: req.headers['x-twilio-email-event-webhook-signature'],
+        timestamp: req.headers['x-twilio-email-event-webhook-timestamp'],
+        publicKey: SENDGRID_WEBHOOK_PUBLIC_KEY
+      });
+      if (!verification.valid) {
+        auditLog('webhook.sendgrid.signature_rejected', null, { code: verification.code });
+        return sendJson(res, 403, { error: 'SendGrid event signature verification failed.', code: verification.code });
+      }
+
+      let events;
       try {
         const parsed = JSON.parse(rawBody.toString('utf8'));
         events = Array.isArray(parsed) ? parsed : [parsed];
       } catch {
-        return sendJson(res, 400, { error: 'Invalid JSON payload' });
+        return sendJson(res, 400, { error: 'Invalid JSON payload', code: 'INVALID_WEBHOOK_JSON' });
+      }
+      if (events.length > 1000) {
+        return sendJson(res, 413, { error: 'SendGrid event batch exceeds 1,000 events.', code: 'WEBHOOK_BATCH_TOO_LARGE' });
+      }
+
+      if (!pgPool) {
+        return sendJson(res, 503, {
+          error: 'PostgreSQL is required to persist authenticated email delivery events and suppression records.',
+          code: 'EMAIL_DELIVERY_STORAGE_UNAVAILABLE'
+        });
       }
 
       let processed = 0;
-      for (const ev of events) {
-        const sgId = ev.sg_event_id || `${ev.sg_message_id || 'msg'}:${ev.event || 'unknown'}:${ev.timestamp || ''}`;
-        if (isWebhookReplay(`sendgrid_ev:${sgId}`)) continue;
-        processed++;
+      let duplicates = 0;
+      let uncorrelated = 0;
+      for (const rawEvent of events) {
+        const event = normaliseSendGridEvent(rawEvent);
+        if (!event.correlated) {
+          // Never infer tenant ownership from a recipient email address.
+          uncorrelated += 1;
+          continue;
+        }
+        const eventId = event.providerEventId ||
+          createHash('sha256').update([
+            event.providerMessageId, event.eventType, event.timestamp || ''
+          ].join(':')).digest('hex');
+        const statusMap = {
+          processed: 'processing',
+          deferred: 'processing',
+          delivered: 'delivered',
+          bounce: 'failed',
+          dropped: 'failed'
+        };
+        const deliveryStatus = event.eventType === 'bounce' && event.bounceType === 'soft'
+          ? 'processing'
+          : statusMap[event.eventType] || null;
+        const emailHash = event.email
+          ? createHash('sha256').update(event.email).digest('hex')
+          : null;
+        const timestamp = event.timestamp ? new Date(event.timestamp * 1000) : null;
+        const tenantCtx = {
+          agencyId: event.tenantId,
+          locationId: event.locationId,
+          actorId: 'sendgrid-webhook'
+        };
 
-        const evType = String(ev.event || '').toLowerCase();
-        if (['spamreport', 'unsubscribe', 'group_unsubscribe'].includes(evType) && ev.email) {
-          const contact = (state.records.contacts || []).find(
-            c => c.email && c.email.toLowerCase().trim() === String(ev.email).toLowerCase().trim()
+        const result = await runInTenantTx(pgPool, tenantCtx, async tx => {
+          const message = await tx.query(
+            `SELECT id, contact_id
+             FROM messages
+             WHERE agency_id=$1 AND location_id=$2
+               AND (
+                 ($3::uuid IS NOT NULL AND id=$3::uuid)
+                 OR ($4::text IS NOT NULL AND provider='sendgrid' AND provider_message_id=$4)
+               )
+             LIMIT 1`,
+            [
+              tx.agencyId,
+              tx.locationId,
+              /^[a-f0-9-]{36}$/i.test(event.messageId) ? event.messageId : null,
+              event.providerMessageId
+            ]
           );
-          if (contact) {
-            await recordInboundOptOut({
-              pgPool,
-              state,
-              agencyId: contact.agencyId,
-              locationId: contact.locationId,
-              contactId: contact.id,
-              channel: 'email',
-              proofRef: `sendgrid:${evType}`,
-              randomUUID
-            });
+          const matchedMessage = message.rows[0];
+          if (!matchedMessage) return { correlated: false, duplicate: false, contactId: null };
+
+          const inserted = await tx.query(
+            `INSERT INTO email_delivery_events (
+              agency_id, location_id, provider, provider_event_id,
+              provider_message_id, message_id, contact_id, event_type,
+              delivery_status, email_sha256, event_timestamp, metadata
+            ) VALUES ($1,$2,'sendgrid',$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb)
+            ON CONFLICT (agency_id, location_id, provider, provider_event_id) DO NOTHING
+            RETURNING id`,
+            [
+              tx.agencyId,
+              tx.locationId,
+              eventId,
+              event.providerMessageId,
+              matchedMessage.id,
+              matchedMessage.contact_id || null,
+              event.eventType || 'unknown',
+              deliveryStatus,
+              emailHash,
+              timestamp && !Number.isNaN(timestamp.getTime()) ? timestamp.toISOString() : null,
+              JSON.stringify({
+                category: String(rawEvent.category || '').slice(0, 120),
+                reason: String(rawEvent.reason || '').slice(0, 240),
+                response: String(rawEvent.response || '').slice(0, 240),
+                bounceType: event.bounceType,
+                bounceClassification: String(rawEvent.bounce_classification || '').slice(0, 80),
+                attempt: String(rawEvent.attempt || '').slice(0, 80)
+              })
+            ]
+          );
+          if (!inserted.rows[0]) return { correlated: true, duplicate: true, contactId: matchedMessage.contact_id || null };
+
+          if (deliveryStatus) {
+            await tx.query(
+              `UPDATE messages
+               SET delivery_status=$4,
+                   error_code=CASE WHEN $4='failed' THEN $5 ELSE error_code END,
+                   delivered_at=CASE WHEN $4='delivered' THEN COALESCE(delivered_at, now()) ELSE delivered_at END
+               WHERE agency_id=$1 AND location_id=$2 AND id=$3`,
+              [
+                tx.agencyId,
+                tx.locationId,
+                matchedMessage.id,
+                deliveryStatus,
+                String(rawEvent.reason || rawEvent.response || event.eventType).slice(0, 120)
+              ]
+            );
           }
+
+          const suppressionType = event.eventType === 'bounce' && event.bounceType === 'hard'
+            ? 'hard_bounce'
+            : event.eventType === 'spamreport'
+              ? 'spam_report'
+              : ['unsubscribe', 'group_unsubscribe'].includes(event.eventType)
+                ? 'unsubscribe'
+                : null;
+          if (suppressionType && emailHash) {
+            await tx.query(
+              `INSERT INTO email_suppressions (
+                agency_id, location_id, email_sha256, suppression_type,
+                source_provider, source_event_id, contact_id, reason_code
+              ) VALUES ($1,$2,$3,$4,'sendgrid',$5,$6,$7)
+              ON CONFLICT (agency_id, location_id, channel, email_sha256)
+              DO UPDATE SET suppression_type=EXCLUDED.suppression_type,
+                            source_event_id=EXCLUDED.source_event_id,
+                            contact_id=COALESCE(EXCLUDED.contact_id,email_suppressions.contact_id),
+                            reason_code=EXCLUDED.reason_code`,
+              [
+                tx.agencyId,
+                tx.locationId,
+                emailHash,
+                suppressionType,
+                eventId,
+                matchedMessage.contact_id || null,
+                String(rawEvent.reason || event.eventType).slice(0, 120)
+              ]
+            );
+          }
+          return { correlated: true, duplicate: false, contactId: matchedMessage.contact_id || null };
+        });
+
+        if (!result.correlated) {
+          uncorrelated += 1;
+          continue;
+        }
+        if (result.duplicate) {
+          duplicates += 1;
+          continue;
+        }
+        processed += 1;
+        if (result.contactId && emailHash && ['spamreport', 'unsubscribe', 'group_unsubscribe'].includes(event.eventType)) {
+          await recordInboundOptOut({
+            pgPool,
+            state,
+            agencyId: event.tenantId,
+            locationId: event.locationId,
+            actorId: 'sendgrid-webhook',
+            contactId: result.contactId,
+            channel: 'email',
+            proofRef: 'sendgrid:' + event.eventType + ':' + eventId,
+            randomUUID
+          });
         }
       }
-      await saveState();
-      auditLog('webhook.sendgrid.events', null, { processed });
-      return sendJson(res, 200, { received: true, processed });
+
+      auditLog('webhook.sendgrid.events', null, { processed, duplicates, uncorrelated });
+      return sendJson(res, 200, { received: true, processed, duplicates, uncorrelated });
     }
 
     // SendGrid Inbound Parse Webhook
@@ -5885,24 +6212,148 @@ const server = createServer(async (req, res) => {
     // ═════════════════════════════════════════════════════════════
 
     if (method === 'POST' && pathname.startsWith('/api/social/publish/')) {
+      if (!checkActorPermission(actor, 'marketing:publish', ['marketing:manage', 'agency:manage'])) {
+        return sendJson(res, 403, { error: 'Social publishing permission required.', code: 'FORBIDDEN' });
+      }
       const postId = pathname.replace('/api/social/publish/', '').trim();
       state.records.socialPosts = state.records.socialPosts || [];
       const post = state.records.socialPosts.find(
         p => p.id === postId && p.agencyId === agency.id && p.locationId === activeLocation.id
       );
-      if (!post) return sendJson(res, 404, { error: 'Social post not found' });
+      if (!post) return sendJson(res, 404, { error: 'Social post not found', code: 'SOCIAL_POST_NOT_FOUND' });
+      if (post.status === 'published') {
+        return sendJson(res, 200, { success: true, post, deduplicated: true });
+      }
+      if (post.publicationIndeterminate) {
+        return sendJson(res, 409, {
+          error: 'A prior publish request had an indeterminate result. Verify the post in Meta Business Suite before retrying.',
+          code: 'SOCIAL_PUBLICATION_INDETERMINATE',
+          platform: post.publicationIndeterminate
+        });
+      }
+
+      const requestedPlatforms = [...new Set(
+        (Array.isArray(post.platforms) ? post.platforms : [])
+          .map(platform => String(platform).toLowerCase())
+          .filter(Boolean)
+      )];
+      if (!requestedPlatforms.length) {
+        return sendJson(res, 400, { error: 'Select at least one social platform.', code: 'SOCIAL_PLATFORM_REQUIRED' });
+      }
+      const unsupported = requestedPlatforms.filter(platform => !['facebook', 'instagram'].includes(platform));
+      if (unsupported.length) {
+        return sendJson(res, 501, {
+          error: 'This workspace currently has a verified publishing adapter for Facebook Pages and Instagram Business only.',
+          code: 'SOCIAL_PLATFORM_UNSUPPORTED',
+          unsupportedPlatforms: unsupported
+        });
+      }
+
+      const integration = (state.records.integrations?.[agency.id] || []).find(item =>
+        item.id === 'meta_social' &&
+        item.connected === true &&
+        item.status === 'connected' &&
+        item.verifiedAt &&
+        item.config?.secretRef
+      );
+      if (!integration || !secretResolver) {
+        return sendJson(res, 503, {
+          error: 'Connect and verify Meta Social in Workspace Integrations before publishing.',
+          code: 'SOCIAL_PROVIDER_UNAVAILABLE',
+          status: post.status || 'draft'
+        });
+      }
+      const adapter = providerAdapterRegistry.get('social.meta');
+      if (!adapter || typeof adapter.dispatch !== 'function') {
+        return sendJson(res, 501, { error: 'Meta Social publishing adapter is unavailable.', code: 'SOCIAL_ADAPTER_UNAVAILABLE' });
+      }
+
+      let accessToken;
+      try {
+        accessToken = await secretResolver.resolve(integration.config.secretRef);
+      } catch (error) {
+        return sendJson(res, 503, {
+          error: 'The Meta Social access token could not be resolved from the workspace vault.',
+          code: error.code || 'SOCIAL_CREDENTIAL_UNAVAILABLE'
+        });
+      }
+      if (typeof accessToken !== 'string' || accessToken.length < 20) {
+        return sendJson(res, 503, { error: 'A valid Meta Page access token is not stored for this workspace.', code: 'SOCIAL_CREDENTIAL_UNAVAILABLE' });
+      }
+
+      post.providerReceipts = post.providerReceipts && typeof post.providerReceipts === 'object'
+        ? post.providerReceipts
+        : {};
+      const outcomes = [];
+      for (const platform of requestedPlatforms) {
+        if (post.providerReceipts[platform]?.providerPostId) {
+          outcomes.push({ platform, ok: true, deduplicated: true, ...post.providerReceipts[platform] });
+          continue;
+        }
+        const result = await adapter.dispatch({
+          secret: accessToken,
+          config: {
+            pageId: integration.config.pageId || integration.config.accountId,
+            instagramBusinessId: integration.config.instagramBusinessId
+          },
+          tenantId: agency.id,
+          locationId: activeLocation.id,
+          payload: {
+            platform,
+            body: String(post.body || ''),
+            imageUrl: post.imageUrl || null,
+            link: post.link || null
+          },
+          fetchFn: globalThis.fetch
+        });
+        if (!result.ok) {
+          if (result.indeterminate) {
+            post.publicationIndeterminate = platform;
+            post.updatedAt = new Date().toISOString();
+            await saveState();
+            return sendJson(res, 409, {
+              error: 'The provider outcome is indeterminate. The platform was not marked as published; reconcile the result in Meta before retrying.',
+              code: 'SOCIAL_PUBLICATION_INDETERMINATE',
+              platform,
+              completed: outcomes
+            });
+          }
+          return sendJson(res, result.httpStatus >= 400 ? result.httpStatus : 502, {
+            error: result.error || 'Meta rejected the social post.',
+            code: result.code || 'SOCIAL_PUBLISH_FAILED',
+            platform,
+            completed: outcomes,
+            status: post.status || 'draft'
+          });
+        }
+        post.providerReceipts[platform] = {
+          provider: result.provider,
+          providerPostId: result.providerPostId,
+          providerContainerId: result.providerContainerId || null,
+          acceptedAt: new Date().toISOString()
+        };
+        post.updatedAt = new Date().toISOString();
+        await saveState();
+        outcomes.push({ platform, ok: true, ...post.providerReceipts[platform] });
+      }
 
       post.status = 'published';
       post.publishedAt = new Date().toISOString();
-      post.likes = post.likes || Math.floor(Math.random() * 25) + 5;
-      post.comments = post.comments || Math.floor(Math.random() * 8) + 1;
+      post.publicationIndeterminate = null;
+      post.lastPublishResults = outcomes;
       post.updatedAt = new Date().toISOString();
-
       await saveState();
-      auditLog('social.post_published', actor, { postId, platforms: post.platforms });
-      broadcast('social.post.published', { postId, status: 'published' });
-
-      return sendJson(res, 200, { success: true, post });
+      auditLog('social.post.published', actor, {
+        postId,
+        platforms: requestedPlatforms,
+        providerPostIds: outcomes.map(item => item.providerPostId).filter(Boolean)
+      });
+      broadcast('social.post.published', {
+        id: post.id,
+        platforms: requestedPlatforms,
+        publishedAt: post.publishedAt
+      });
+      return sendJson(res, 200, { success: true, post, results: outcomes });
     }
 
     // ═════════════════════════════════════════════════════════════
@@ -6766,6 +7217,49 @@ const server = createServer(async (req, res) => {
       return sendJson(res, 200, { success: true, course });
     }
 
+    // Tenant-scoped Media Library metadata
+    if (method === 'GET' && pathname === '/api/media') {
+      if (pgPool) {
+        const assets = await runInTenantTx(pgPool, {
+          agencyId: agency.id,
+          locationId: activeLocation.id,
+          actorId: actor?.user?.id || actor?.id || 'system'
+        }, async tx => {
+          const result = await tx.query(
+            `SELECT id, agency_id, location_id, name, kind, folder, mime_type,
+                    size_bytes, sha256, storage_provider, scan_status,
+                    publicly_accessible, created_at
+             FROM media_assets
+             WHERE agency_id=$1 AND location_id=$2
+             ORDER BY created_at DESC
+             LIMIT 500`,
+            [tx.agencyId, tx.locationId]
+          );
+          return result.rows.map(row => ({
+            id: row.id,
+            agencyId: row.agency_id,
+            locationId: row.location_id,
+            name: row.name,
+            kind: row.kind,
+            folder: row.folder,
+            mimeType: row.mime_type,
+            sizeKb: Math.max(1, Math.ceil(Number(row.size_bytes || 0) / 1024)),
+            sha256: row.sha256,
+            storageProvider: row.storage_provider,
+            scanStatus: row.scan_status,
+            publiclyAccessible: row.publicly_accessible,
+            url: `/api/media/file/${row.id}`,
+            uploadedAt: row.created_at
+          }));
+        });
+        return sendJson(res, 200, { assets, persistence: { mode: 'postgres', available: true } });
+      }
+      const assets = (state.records.media || []).filter(item =>
+        item.agencyId === agency.id && item.locationId === activeLocation.id
+      );
+      return sendJson(res, 200, { assets, persistence: { mode: 'json', available: false } });
+    }
+
     // Upload Media Asset
     if (method === 'POST' && pathname === '/api/media/upload') {
       const body = await readBody(req);
@@ -6831,59 +7325,212 @@ const server = createServer(async (req, res) => {
         sizeKb = body.sizeKb || 24;
       }
 
+      if (!buffer || buffer.length === 0) {
+        return sendJson(res, 400, { error: 'A file payload is required for media storage.', code: 'MEDIA_FILE_REQUIRED' });
+      }
+      if (isStagingOrProd && !mediaObjectStorage) {
+        return sendJson(res, 503, {
+          error: 'Cloud object storage is not configured. Production uploads do not fall back to local disk.',
+          code: 'MEDIA_OBJECT_STORAGE_UNAVAILABLE'
+        });
+      }
+      if (isStagingOrProd && !pgPool) {
+        return sendJson(res, 503, {
+          error: 'PostgreSQL metadata storage is required for production media uploads.',
+          code: 'MEDIA_METADATA_STORAGE_UNAVAILABLE'
+        });
+      }
+
       const assetId = randomUUID();
       state.records.media = state.records.media || [];
+      const extension = path.extname(name).replace(/^\./, '') || 'bin';
+      const objectKey = mediaObjectStorage
+        ? createTenantMediaObjectKey({
+            agencyId: agency.id,
+            locationId: activeLocation.id,
+            assetId,
+            extension
+          })
+        : null;
+      const storageProvider = mediaObjectStorage ? 's3-compatible' : 'local';
+      const sha256 = createHash('sha256').update(buffer).digest('hex');
+      const uploadedAt = new Date().toISOString();
 
-      // Persist binary payload to disk volume
-      const MEDIA_STORAGE_DIR = path.join(dataDir, 'media');
-      await mkdir(MEDIA_STORAGE_DIR, { recursive: true }).catch(() => {});
-      if (buffer) {
-        await writeFile(path.join(MEDIA_STORAGE_DIR, `${assetId}.bin`), buffer);
+      try {
+        if (mediaObjectStorage) {
+          await mediaObjectStorage.putObject({ key: objectKey, body: buffer, contentType: mimeType });
+        } else {
+          const MEDIA_STORAGE_DIR = path.join(dataDir, 'media');
+          await mkdir(MEDIA_STORAGE_DIR, { recursive: true }).catch(() => {});
+          await writeFile(path.join(MEDIA_STORAGE_DIR, `${assetId}.bin`), buffer);
+        }
+
+        if (pgPool) {
+          await runInTenantTx(pgPool, {
+            agencyId: agency.id,
+            locationId: activeLocation.id,
+            actorId: actor?.user?.id || actor?.id || 'system'
+          }, async tx => {
+            await tx.query(
+              `INSERT INTO media_assets (
+                agency_id, location_id, id, name, kind, folder, mime_type,
+                size_bytes, sha256, object_key, storage_provider, scan_status,
+                publicly_accessible, created_by
+              ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'clean',true,$12)`,
+              [
+                tx.agencyId,
+                tx.locationId,
+                assetId,
+                name.slice(0, 255),
+                ['image', 'video', 'document'].includes(kind) ? kind : 'document',
+                folder.slice(0, 120),
+                mimeType,
+                buffer.length,
+                sha256,
+                objectKey || `agencies/${agency.id}/locations/${activeLocation.id}/media/${assetId}.bin`,
+                storageProvider,
+                tx.actorId
+              ]
+            );
+            await tx.query(
+              `INSERT INTO media_public_index (asset_id, agency_id, location_id)
+               VALUES ($1,$2,$3) ON CONFLICT (asset_id) DO NOTHING`,
+              [assetId, tx.agencyId, tx.locationId]
+            );
+          });
+        }
+      } catch (error) {
+        if (mediaObjectStorage && objectKey) {
+          await mediaObjectStorage.deleteObject({ key: objectKey }).catch(() => {});
+        } else {
+          await unlink(path.join(dataDir, 'media', `${assetId}.bin`)).catch(() => {});
+        }
+        auditLog('media.object_upload_failed', actor, { assetId, code: error.code || 'MEDIA_STORAGE_FAILED' });
+        return sendJson(res, 502, {
+          error: 'Media upload failed before metadata was committed.',
+          code: error.code || 'MEDIA_STORAGE_FAILED'
+        });
       }
 
       const asset = {
         id: assetId,
         agencyId: agency.id,
         locationId: activeLocation.id,
-        name,
-        kind,
-        folder,
+        name: name.slice(0, 255),
+        kind: ['image', 'video', 'document'].includes(kind) ? kind : 'document',
+        folder: folder.slice(0, 120),
         sizeKb,
         mimeType,
+        sha256,
+        storageProvider,
+        objectKey,
+        scanStatus: 'clean',
+        publiclyAccessible: true,
         url: `/api/media/file/${assetId}`,
-        uploadedAt: new Date().toISOString()
+        uploadedAt
       };
 
       state.records.media.push(asset);
       await saveState();
 
-      broadcast('media.uploaded', { asset });
-      auditLog('media.uploaded', actor, { assetId, name, sizeKb });
+      const publicAsset = { ...asset };
+      delete publicAsset.objectKey;
+      broadcast('media.uploaded', { asset: publicAsset });
+      auditLog('media.uploaded', actor, { assetId, name, sizeKb, storageProvider });
 
-      return sendJson(res, 201, { success: true, asset });
+      return sendJson(res, 201, { success: true, asset: publicAsset });
     }
 
     // Delete Media Asset
     if (method === 'DELETE' && pathname.startsWith('/api/media/')) {
       const assetId = pathname.replace('/api/media/', '').trim();
       state.records.media = state.records.media || [];
-      const idx = state.records.media.findIndex(m => m.id === assetId && m.agencyId === agency.id);
-      if (idx === -1) {
-        return sendJson(res, 404, { error: 'Media asset not found' });
+      const idx = state.records.media.findIndex(m =>
+        m.id === assetId && m.agencyId === agency.id && m.locationId === activeLocation.id
+      );
+      let removed = null;
+      let metadataPersisted = false;
+      if (pgPool) {
+        const metadata = await runInTenantTx(pgPool, {
+          agencyId: agency.id,
+          locationId: activeLocation.id,
+          actorId: actor?.user?.id || actor?.id || 'system'
+        }, tx => tx.query(
+          `SELECT id, agency_id, location_id, name, kind, folder, mime_type,
+                  size_bytes, sha256, object_key, storage_provider, scan_status,
+                  publicly_accessible, created_at
+           FROM media_assets
+           WHERE agency_id=$1 AND location_id=$2 AND id=$3
+           LIMIT 1`,
+          [tx.agencyId, tx.locationId, assetId]
+        ));
+        const row = metadata.rows[0];
+        if (row) {
+          metadataPersisted = true;
+          removed = {
+            id: row.id,
+            agencyId: row.agency_id,
+            locationId: row.location_id,
+            name: row.name,
+            kind: row.kind,
+            folder: row.folder,
+            mimeType: row.mime_type,
+            sizeKb: Math.max(1, Math.ceil(Number(row.size_bytes || 0) / 1024)),
+            sha256: row.sha256,
+            objectKey: row.object_key,
+            storageProvider: row.storage_provider,
+            scanStatus: row.scan_status,
+            publiclyAccessible: row.publicly_accessible,
+            uploadedAt: row.created_at
+          };
+        }
+      }
+      if (!removed && idx !== -1) {
+        const legacy = state.records.media[idx];
+        if (!pgPool || legacy.storageProvider !== 's3-compatible') removed = legacy;
+      }
+      if (!removed) {
+        return sendJson(res, 404, { error: 'Media asset not found in the active workspace' });
+      }
+      if (removed.storageProvider === 's3-compatible') {
+        const expectedPrefix = `agencies/${agency.id}/locations/${activeLocation.id}/media/${assetId}.`;
+        if (!mediaObjectStorage || typeof removed.objectKey !== 'string' || !removed.objectKey.startsWith(expectedPrefix)) {
+          return sendJson(res, 503, { error: 'Tenant media object storage is unavailable or its key is invalid.', code: 'MEDIA_OBJECT_STORAGE_UNAVAILABLE' });
+        }
+        try {
+          await mediaObjectStorage.deleteObject({ key: removed.objectKey });
+        } catch (error) {
+          return sendJson(res, 502, { error: 'Media object could not be deleted from cloud storage.', code: error.code || 'MEDIA_OBJECT_DELETE_FAILED' });
+        }
       }
 
-      const removed = state.records.media.splice(idx, 1)[0];
+      if (pgPool && metadataPersisted) {
+        await runInTenantTx(pgPool, {
+          agencyId: agency.id,
+          locationId: activeLocation.id,
+          actorId: actor?.user?.id || actor?.id || 'system'
+        }, tx => tx.query(
+          'DELETE FROM media_assets WHERE agency_id=$1 AND location_id=$2 AND id=$3',
+          [tx.agencyId, tx.locationId, assetId]
+        ));
+      }
+
+      const currentIndex = state.records.media.findIndex(m =>
+        m.id === assetId && m.agencyId === agency.id && m.locationId === activeLocation.id
+      );
+      if (currentIndex !== -1) state.records.media.splice(currentIndex, 1);
       if (state.mediaFiles) delete state.mediaFiles[assetId];
-
-      const MEDIA_STORAGE_DIR = path.join(dataDir, 'media');
-      await unlink(path.join(MEDIA_STORAGE_DIR, `${assetId}.bin`)).catch(() => {});
-
+      if (removed.storageProvider !== 's3-compatible') {
+        const MEDIA_STORAGE_DIR = path.join(dataDir, 'media');
+        await unlink(path.join(MEDIA_STORAGE_DIR, `${assetId}.bin`)).catch(() => {});
+      }
       await saveState();
 
       broadcast('media.deleted', { assetId });
-      auditLog('media.deleted', actor, { assetId, name: removed.name });
-
-      return sendJson(res, 200, { success: true, asset: removed });
+      auditLog('media.deleted', actor, { assetId, name: removed.name, storageProvider: removed.storageProvider || 'local' });
+      const publicAsset = { ...removed };
+      delete publicAsset.objectKey;
+      return sendJson(res, 200, { success: true, asset: publicAsset });
     }
 
     // Publish Blog Post State Machine
@@ -7347,7 +7994,10 @@ const server = createServer(async (req, res) => {
         expirePendingWorkflowApprovals,
         getOutboxRepo,
         isStagingOrProd,
-        platformDbEnabled
+        platformDbEnabled,
+        aiProviderGateway: aiPlatformGateway,
+        toolRegistry: aiToolRegistry,
+        costGovernance: aiCostGovernance
       })) {
         return;
       }
@@ -7857,14 +8507,33 @@ const server = createServer(async (req, res) => {
         { id: 'zapier', name: 'Zapier & Webhooks API', category: 'Automation', description: 'Operza exposes a tenant-scoped REST Hook API for Zapier; no external Zapier account is assumed connected.', icon: 'zap', connected: false, accountName: '', status: 'unconfigured', lastSyncAt: null },
         { id: 'stripe', name: 'Stripe', category: 'Payment', description: 'Credit card processing, subscriptions, and payment links', icon: 'credit-card', connected: false, accountName: '', status: 'disabled_pending_compliance', lastSyncAt: null },
         { id: 'meta_ads', name: 'Meta Ads', category: 'Marketing', description: 'Instant lead sync from Facebook & Instagram lead forms', icon: 'facebook', connected: false, accountName: '', status: 'unconfigured', lastSyncAt: null },
+        { id: 'meta_social', name: 'Meta Social', category: 'Marketing', description: 'Publish Facebook Page feed posts and Instagram business image posts', icon: 'facebook', connected: false, accountName: '', status: 'unconfigured', lastSyncAt: null },
         { id: 'shopify', name: 'Shopify', category: 'Commerce', description: 'E-commerce store orders, customer import, and product sync', icon: 'store', connected: false, accountName: '', status: 'unconfigured', lastSyncAt: null },
         { id: 'slack', name: 'Slack', category: 'Notifications', description: 'Real-time notifications for leads, booked appointments, and deals', icon: 'message', connected: false, accountName: '', status: 'unconfigured', lastSyncAt: null }
       ];
     };
 
-    if (await handleIntegrations2Routes(req, res, { method, pathname, url, actor, agency, activeLocation, pgPool, readBody, sendJson, auditLog })) {
-      return;
-    }
+    const v2RouteContext = {
+      method, pathname, url, req, res, actor, agency, activeLocation, pgPool,
+      readBody, readJson: readBody, sendJson, auditLog, state, saveState, broadcast,
+      runtime: aiBoundedRuntime,
+      toolRegistry: aiToolRegistry,
+      costGovernance: aiCostGovernance,
+      aiProviderGateway: aiPlatformGateway
+    };
+
+    if (await handleEventsRoutes(req, res, v2RouteContext)) return;
+    if (await handleWorkflows2Routes(req, res, v2RouteContext)) return;
+    if (await handleAnalytics2Routes(req, res, v2RouteContext)) return;
+    if (await handleEngagement2Routes({ req, res, pathname, method, ctx: v2RouteContext })) return;
+    if (await handleCommerce2Routes({ req, res, pathname, method, ctx: v2RouteContext })) return;
+    if (await handleSites2Routes({ req, res, pathname, method, ctx: v2RouteContext })) return;
+    if (await handleMarketplace2Routes(req, res, v2RouteContext)) return;
+    if (await handlePortal2Routes({ req, res, pathname, method, ctx: v2RouteContext })) return;
+    if (await handleSupport2Routes({ req, res, pathname, method, ctx: v2RouteContext })) return;
+
+    if (await handleIntegrations2Routes(req, res, { ...v2RouteContext })) return;
+    if (await handleAi2Routes(req, res, { ...v2RouteContext })) return;
 
     if (method === 'GET' && pathname === '/api/integrations') {
       state.records.integrations = state.records.integrations || {};
@@ -7873,13 +8542,20 @@ const server = createServer(async (req, res) => {
         await saveState();
       } else {
         const defaults = getDefaultIntegrations();
-        state.records.integrations[agency.id] = state.records.integrations[agency.id].map(item => {
-          const def = defaults.find(d => d.id === item.id);
-          if (def && item.status === 'connected' && !item.verifiedAt) {
-            return { ...item, connected: false, status: 'unconfigured', accountName: '' };
+        const existing = state.records.integrations[agency.id];
+        const merged = defaults.map(def => {
+          const item = existing.find(current => current.id === def.id);
+          if (!item) return def;
+          if (item.status === 'connected' && !item.verifiedAt) {
+            return { ...def, ...item, connected: false, status: 'unconfigured', accountName: '' };
           }
-          return item;
+          return { ...def, ...item };
         });
+        const knownIds = new Set(defaults.map(def => def.id));
+        state.records.integrations[agency.id] = [
+          ...merged,
+          ...existing.filter(item => !knownIds.has(item.id))
+        ];
       }
       return sendJson(res, 200, { integrations: state.records.integrations[agency.id] });
     }
@@ -7889,6 +8565,22 @@ const server = createServer(async (req, res) => {
       state.records.integrations = state.records.integrations || {};
       if (!state.records.integrations[agency.id]) {
         state.records.integrations[agency.id] = getDefaultIntegrations();
+      } else {
+        const defaults = getDefaultIntegrations();
+        const existing = state.records.integrations[agency.id];
+        const merged = defaults.map(def => {
+          const item = existing.find(current => current.id === def.id);
+          if (!item) return def;
+          if (item.status === 'connected' && !item.verifiedAt) {
+            return { ...def, ...item, connected: false, status: 'unconfigured', accountName: '' };
+          }
+          return { ...def, ...item };
+        });
+        const knownIds = new Set(defaults.map(def => def.id));
+        state.records.integrations[agency.id] = [
+          ...merged,
+          ...existing.filter(item => !knownIds.has(item.id))
+        ];
       }
       const list = state.records.integrations[agency.id];
       const target = list.find(i => i.id === integrationId);
@@ -7925,11 +8617,19 @@ const server = createServer(async (req, res) => {
         twilio: 'sms.twilio',
         sendgrid: 'email.sendgrid',
         resend: 'email.resend',
-        whatsapp: 'whatsapp.meta_cloud'
+        whatsapp: 'whatsapp.meta_cloud',
+        meta_social: 'social.meta'
       };
 
       const providerKey = adapterMap[integrationId];
       const adapter = providerKey ? providerAdapterRegistry.get(providerKey) : null;
+      if (providerKey && secret && !secretResolver) {
+        return sendJson(res, 503, {
+          success: false,
+          code: 'INTEGRATION_SECRET_STORE_UNAVAILABLE',
+          error: 'Secure credential storage is unavailable. This provider cannot be connected in the current deployment.'
+        });
+      }
       if (adapter) {
         const verification = await adapter.verify({
           secret,
@@ -7937,7 +8637,9 @@ const server = createServer(async (req, res) => {
             accountId: body.accountId || body.config?.accountId,
             fromNumber: body.fromNumber || body.config?.fromNumber,
             senderEmail: body.senderEmail || body.config?.senderEmail,
-            phoneNumberId: body.phoneNumberId || body.config?.phoneNumberId
+            phoneNumberId: body.phoneNumberId || body.config?.phoneNumberId,
+            pageId: body.pageId || body.config?.pageId || body.accountId,
+            instagramBusinessId: body.instagramBusinessId || body.config?.instagramBusinessId
           },
           fetchFn: globalThis.fetch
         });
@@ -7957,7 +8659,15 @@ const server = createServer(async (req, res) => {
         try {
           await secretResolver.store(secretRef, secret);
         } catch (vaultErr) {
-          console.warn('[VAULT] Failed to encrypt integration secret:', vaultErr.message);
+          auditLog('integration.secret_store_failed', actor, {
+            integrationId,
+            code: vaultErr.code || 'VAULT_STORE_FAILED'
+          });
+          return sendJson(res, 503, {
+            success: false,
+            code: 'INTEGRATION_SECRET_STORE_FAILED',
+            error: 'The provider credential could not be saved securely. The integration was not connected.'
+          });
         }
       }
 
@@ -7968,7 +8678,9 @@ const server = createServer(async (req, res) => {
       target.verifiedAt = new Date().toISOString();
       target.config = {
         hasApiKey: true,
-        accountId: body.accountId || null,
+        accountId: body.accountId || body.pageId || null,
+        pageId: body.pageId || body.config?.pageId || body.accountId || null,
+        instagramBusinessId: body.instagramBusinessId || body.config?.instagramBusinessId || null,
         secretRef: secretRef || null
       };
 
@@ -8025,7 +8737,8 @@ const server = createServer(async (req, res) => {
         twilio: 'sms.twilio',
         sendgrid: 'email.sendgrid',
         resend: 'email.resend',
-        whatsapp: 'whatsapp.meta_cloud'
+        whatsapp: 'whatsapp.meta_cloud',
+        meta_social: 'social.meta'
       };
 
       const providerKey = adapterMap[integrationId];
@@ -8065,7 +8778,9 @@ const server = createServer(async (req, res) => {
       const verification = await adapter.verify({
         secret,
         config: {
-          accountId: target.config?.accountId
+          accountId: target.config?.accountId,
+          pageId: target.config?.pageId || target.config?.accountId,
+          instagramBusinessId: target.config?.instagramBusinessId
         },
         fetchFn: globalThis.fetch
       });
@@ -8115,6 +8830,7 @@ const server = createServer(async (req, res) => {
       costGovernance: aiCostGovernance,
       toolRegistry: aiToolRegistry,
       voiceManager: aiVoiceManager,
+      runtime: aiBoundedRuntime,
       sendJson,
       readBody,
       auditLog
@@ -8127,7 +8843,9 @@ const server = createServer(async (req, res) => {
       pgPool,
       sendJson,
       readBody,
-      auditLog
+      auditLog,
+      resolveTxt: (hostname) => dns.resolveTxt(hostname),
+      resolveCname: (hostname) => dns.resolveCname(hostname)
     });
     if ((await handleDomainsRoute({ method, pathname, req, res, agency, activeLocation, actor })) !== false) {
       return;

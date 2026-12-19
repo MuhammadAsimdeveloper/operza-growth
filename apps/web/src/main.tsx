@@ -8,6 +8,7 @@ import { AuthProvider } from './lib/AuthContext';
 import { queryClient } from './lib/query';
 import { registerOperzaServiceWorker } from './lib/pwa';
 import './styles/tokens.css';
+import './styles/ai-studio.css';
 import './styles/app.css';
 import './styles/workspace.css';
 

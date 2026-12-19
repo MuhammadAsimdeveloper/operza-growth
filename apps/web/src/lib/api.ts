@@ -135,6 +135,30 @@ export const api = {
     getSubmissions: (formId?: string) =>
       request<{ submissions: any[] }>(formId ? `/api/forms/${formId}/submissions` : '/api/forms/submissions'),
   },
+  events: {
+    list: () => request<{ events: any[]; persistence?: { mode: string; available: boolean } }>('/api/events'),
+    create: (data: any) => request<{ event: any }>('/api/events', { method: 'POST', body: JSON.stringify(data) }),
+    get: (id: string) => request<{ event: any }>(`/api/events/${encodeURIComponent(id)}`),
+    publish: (id: string) => request<{ event: any }>(`/api/events/${encodeURIComponent(id)}/publish`, { method: 'POST', body: '{}' }),
+    cancel: (id: string) => request<{ event: any }>(`/api/events/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: '{}' }),
+    attendees: (id: string) => request<{ attendees: any[] }>(`/api/events/${encodeURIComponent(id)}/attendees`),
+    checkIn: (id: string, data: { registrationId?: string; ticketCode?: string }) =>
+      request<{ success: boolean; attendee: any }>(`/api/events/${encodeURIComponent(id)}/check-in`, { method: 'POST', body: JSON.stringify(data) }),
+    cancelAttendee: (eventId: string, registrationId: string) =>
+      request<{ success: boolean; attendee: any }>(`/api/events/${encodeURIComponent(eventId)}/attendees/${encodeURIComponent(registrationId)}/cancel`, { method: 'POST', body: '{}' }),
+    getPublic: (slug: string) => request<{ event: any }>(`/api/events/public/${encodeURIComponent(slug)}`),
+    registerPublic: (slug: string, data: any, idempotencyKey?: string) =>
+      request<any>(`/api/events/public/${encodeURIComponent(slug)}/register`, {
+        method: 'POST',
+        headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+        body: JSON.stringify(data)
+      }),
+    cancelPublic: (slug: string, cancellationToken: string) =>
+      request<{ success: boolean; cancelled: boolean; message: string }>(
+        `/api/events/public/${encodeURIComponent(slug)}/cancel`,
+        { method: 'POST', body: JSON.stringify({ cancellationToken }) }
+      ),
+  },
   calendars: {
     getPublic: (idOrSlug: string, date?: string) =>
       request(`/api/calendars/public/${idOrSlug}${date ? `?date=${encodeURIComponent(date)}` : ''}`),
@@ -265,7 +289,7 @@ export const api = {
       request<any>(`/api/support/v2/conversations/${id}/reply`, { method: 'POST', body: JSON.stringify(data) }),
     addNote: (id: string, body: string) =>
       request<any>(`/api/support/v2/conversations/${id}/notes`, { method: 'POST', body: JSON.stringify({ body }) }),
-    aiSuggest: (id: string, data: { messages?: any[]; contact?: any } = {}) =>
+    aiSuggest: (id: string, data: { messages?: any[]; contact?: any; aiProcessingConsent?: boolean } = {}) =>
       request<any>(`/api/support/v2/conversations/${id}/ai-suggest`, { method: 'POST', body: JSON.stringify(data) }),
     listTeams: () => request<{ teams: any[] }>('/api/support/v2/teams'),
     listSavedReplies: () => request<{ replies: any[] }>('/api/support/v2/saved-replies'),
@@ -573,6 +597,7 @@ export const api = {
       request<{ metrics: { revenue: number; pipeline: number; dealsWon: number; contacts: number; appointmentShowRate: number }; sources: Record<string, number>; timeline: any[]; campaignsCount: number }>('/api/reporting/overview'),
   },
   media: {
+    list: () => request<{ assets: any[]; persistence: { mode: string; available: boolean } }>('/api/media'),
     upload: (data: { name?: string; folder?: string; kind?: string; mimeType?: string; sizeKb?: number; data?: string }) =>
       request<{ success: boolean; asset: any }>('/api/media/upload', { method: 'POST', body: JSON.stringify(data) }),
     delete: (id: string) => request<{ success: boolean; asset: any }>(`/api/media/${id}`, { method: 'DELETE' }),

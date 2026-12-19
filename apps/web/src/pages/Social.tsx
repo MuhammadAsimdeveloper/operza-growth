@@ -17,6 +17,8 @@ const COLUMNS: Array<{ status: SocialPost['status']; title: string }> = [
 export default function Social() {
   const { state, dispatch } = useStore();
   const [composing, setComposing] = useState(false);
+  const [publishingId, setPublishingId] = useState<string | null>(null);
+  const [publishFeedback, setPublishFeedback] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -34,6 +36,8 @@ export default function Social() {
               scheduledAt: p.scheduledAt || new Date().toISOString(),
               likes: Number(p.likes) || 0,
               comments: Number(p.comments) || 0,
+              imageUrl: p.imageUrl || '',
+              link: p.link || '',
             },
           });
         }
@@ -45,11 +49,21 @@ export default function Social() {
   }, [state.posts, dispatch]);
 
   const handlePublish = async (postId: string) => {
-    dispatch({ type: 'post/status', id: postId, status: 'published' });
+    if (publishingId) return;
+    setPublishingId(postId);
+    setPublishFeedback('');
     try {
-      await api.social.publish(postId);
+      const result = await api.social.publish(postId);
+      if (result?.post?.status === 'published') {
+        dispatch({ type: 'post/status', id: postId, status: 'published' });
+        setPublishFeedback('Provider confirmed publication.');
+      } else {
+        setPublishFeedback('Provider did not confirm publication. The post remains in its current state.');
+      }
     } catch (err) {
-      console.error('Failed to publish social post:', err);
+      setPublishFeedback(err instanceof Error ? err.message : 'Publishing failed. The post remains unchanged.');
+    } finally {
+      setPublishingId(null);
     }
   };
 
@@ -70,10 +84,15 @@ export default function Social() {
         </div>
       </header>
 
+      {publishFeedback && (
+        <div className="callout callout--warning" role="status" style={{ marginBottom: 14 }}>
+          {publishFeedback}
+        </div>
+      )}
       <section className="atlas-hero">
-        <div className="atlas-eyebrow">MULTI-NETWORK SOCIAL OS</div>
-        <h2>Omnichannel Content Planner &amp; Scheduler</h2>
-        <p>Coordinate posts across X, LinkedIn, Facebook, and Instagram, schedule content calendars, and track audience engagement.</p>
+        <div className="atlas-eyebrow">SOCIAL PUBLISHING</div>
+        <h2>Social Planner &amp; Publishing</h2>
+        <p>Publish through a verified Meta Page connection to Facebook and Instagram Business. Other networks remain draft-only until their provider adapters are connected.</p>
       </section>
 
       <section className="atlas-kpis" aria-label="Social metrics">
@@ -95,33 +114,33 @@ export default function Social() {
         </article>
         <article className="operza-kpi atlas-kpi">
           <div className="atlas-kpi__meta">
-            <span className="atlas-kpi__label">Total Engagement</span>
+            <span className="atlas-kpi__label">Recorded Engagement</span>
             <span className="atlas-status atlas-status--healthy">Interactions</span>
           </div>
           <div className="atlas-kpi__value">{num(engagement)}</div>
-          <div className="atlas-kpi__note">Likes, replies &amp; shares</div>
+          <div className="atlas-kpi__note">Not yet synced from social providers</div>
         </article>
         <article className="operza-kpi atlas-kpi">
           <div className="atlas-kpi__meta">
-            <span className="atlas-kpi__label">Connected Networks</span>
+            <span className="atlas-kpi__label">Supported Networks</span>
             <span className="atlas-status atlas-status--healthy">Synced</span>
           </div>
-          <div className="atlas-kpi__value">{new Set(state.posts.flatMap((p) => p.platforms)).size}</div>
-          <div className="atlas-kpi__note">Active publishing channels</div>
+          <div className="atlas-kpi__value">2</div>
+          <div className="atlas-kpi__note">Facebook Page · Instagram Business</div>
         </article>
       </section>
 
       <div className="card-premium" style={{ marginTop: 22, padding: '16px 20px', marginBottom: 20 }}>
         <div className="card__head" style={{ marginBottom: 12 }}>
-          <div className="card__title">Publishing Channels</div>
+          <div className="card__title">Supported Publishing</div>
           <div className="card__actions">
-            <span className="badge badge--accent">Multi-Network Ready</span>
+            <span className="badge badge--accent">Meta adapter available</span>
           </div>
         </div>
         <div className="row row--wrap" style={{ gap: 10 }}>
           {PLATFORMS.map((p) => (
-            <span key={p} className="tag" style={{ height: 28, padding: '0 11px', gap: 7, textTransform: 'capitalize' }}>
-              <Icon name={p} size={14} /> {p}
+            <span key={p} className="tag" style={{ height: 28, padding: '0 11px', gap: 7, textTransform: 'capitalize', opacity: p === 'facebook' || p === 'instagram' ? 1 : 0.55 }}>
+              <Icon name={p} size={14} /> {p}{p === 'facebook' || p === 'instagram' ? ' · publish' : ' · draft only'}
             </span>
           ))}
         </div>
@@ -162,13 +181,14 @@ export default function Social() {
                         <button
                           className="btn btn--ghost btn--sm"
                           style={{ height: 22, padding: '0 6px' }}
+                          disabled={publishingId === p.id || publishingId !== null}
                           onClick={() => {
                             if (p.status === 'scheduled' || p.status === 'draft') {
-                              handlePublish(p.id);
+                              void handlePublish(p.id);
                             }
                           }}
                         >
-                          Publish Now
+                          {publishingId === p.id ? 'Submitting…' : 'Publish Now'}
                         </button>
                       ) : (
                         <StatusBadge status="published" />
@@ -211,6 +231,8 @@ export default function Social() {
                 scheduledAt: post.scheduledAt,
                 likes: 0,
                 comments: 0,
+                imageUrl: post.imageUrl || '',
+                link: post.link || '',
               });
               if (res?.id) finalId = res.id;
             } catch (err) {
@@ -229,6 +251,8 @@ function Composer({ onClose, onSave }: { onClose: () => void; onSave: (post: Soc
   const [body, setBody] = useState('');
   const [selected, setSelected] = useState<SocialPost['platforms']>(['facebook']);
   const [when, setWhen] = useState(toDateTimeInput(new Date(Date.now() + 86_400_000)));
+  const [imageUrl, setImageUrl] = useState('');
+  const [link, setLink] = useState('');
 
   const toggle = (platform: SocialPost['platforms'][number]) =>
     setSelected((prev) => (prev.includes(platform) ? prev.filter((p) => p !== platform) : [...prev, platform]));
@@ -254,6 +278,8 @@ function Composer({ onClose, onSave }: { onClose: () => void; onSave: (post: Soc
                 scheduledAt: new Date(when).toISOString(),
                 likes: 0,
                 comments: 0,
+                imageUrl: imageUrl.trim() || undefined,
+                link: link.trim() || undefined,
               })
             }
           >
@@ -290,6 +316,14 @@ function Composer({ onClose, onSave }: { onClose: () => void; onSave: (post: Soc
           autoFocus
         />
         <span className="hint">{body.length} characters</span>
+        <label className="field" style={{ marginTop: 12 }}>
+          <span>Image URL (required for Instagram publishing)</span>
+          <input className="input" type="url" value={imageUrl} onChange={(event) => setImageUrl(event.target.value)} placeholder="https://cdn.example.com/image.jpg" />
+        </label>
+        <label className="field" style={{ marginTop: 10 }}>
+          <span>Link preview (Facebook only)</span>
+          <input className="input" type="url" value={link} onChange={(event) => setLink(event.target.value)} placeholder="https://example.com/article" />
+        </label>
       </div>
       <div className="field">
         <label>Channels</label>

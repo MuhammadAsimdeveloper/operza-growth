@@ -88,6 +88,7 @@ const DEFAULT_MARKETPLACE_APPS: MarketplaceApp[] = [
   { id: 'twilio', name: 'Twilio Voice & SMS', category: 'Communications', description: 'Connect and verify a real Twilio account before enabling external messaging.', icon: 'phone', connected: false, status: 'disconnected', accentColor: '#ef4444', authMethod: 'Account SID / Auth Token' },
   { id: 'sendgrid', name: 'SendGrid Email Delivery', category: 'Communications', description: 'Connect and verify a SendGrid sender identity before sending email.', icon: 'mail', connected: false, status: 'disconnected', accentColor: '#0ea5e9', authMethod: 'API Key' },
   { id: 'meta_whatsapp', name: 'WhatsApp Cloud API', category: 'Communications', description: 'Connect and verify a Meta WhatsApp Business account before messaging.', icon: 'whatsapp', connected: false, status: 'disconnected', accentColor: '#22c55e', authMethod: 'System User Token' },
+  { id: 'meta_social', name: 'Meta Social Publishing', category: 'Marketing', description: 'Verify a Facebook Page and optional Instagram Business account to publish posts directly from Social Planner.', icon: 'facebook', connected: false, status: 'disconnected', accentColor: '#1877f2', authMethod: 'Meta Page Access Token' },
   { id: 'openai', name: 'OpenAI & Gemini AI Models', category: 'AI', description: 'Configure AI model credentials in the AI settings and deployment environment.', icon: 'sparkles', connected: false, status: 'disconnected', accentColor: '#10b981', authMethod: 'API Key' },
   { id: 'slack', name: 'Slack Team Collaboration', category: 'Communications', description: 'Real-time alert dispatches for booked appointments, new high-value deals, and system events.', icon: 'message', connected: false, status: 'disconnected', accentColor: '#e01e5a', authMethod: 'OAuth 2.0 / Bot Token' },
   { id: 'shopify', name: 'Shopify Storefront Sync', category: 'Commerce', description: 'Bi-directional e-commerce store sync: orders, abandoned checkouts, inventory, and customer tags.', icon: 'store', connected: false, status: 'disconnected', accentColor: '#96bf48', authMethod: 'OAuth 2.0' },
@@ -116,6 +117,11 @@ export default function Integrations() {
   const [marketplaceSearch, setMarketplaceSearch] = useState('');
   const [marketplaceCategory, setMarketplaceCategory] = useState('All');
   const [selectedAppForConfig, setSelectedAppForConfig] = useState<MarketplaceApp | null>(null);
+  const [metaSocialToken, setMetaSocialToken] = useState('');
+  const [metaSocialPageId, setMetaSocialPageId] = useState('');
+  const [metaInstagramBusinessId, setMetaInstagramBusinessId] = useState('');
+  const [metaSocialSaving, setMetaSocialSaving] = useState(false);
+  const [metaSocialError, setMetaSocialError] = useState('');
 
   // Zapier Platform State
   const [zapierAuth, setZapierAuth] = useState<any>(null);
@@ -454,6 +460,30 @@ export default function Integrations() {
 
   const handleToggleMarketplaceApp = async (app: MarketplaceApp) => {
     try {
+      if (app.id === 'meta_social' && !app.connected) {
+        if (metaSocialToken.length < 20 || !/^\\d{5,32}$/.test(metaSocialPageId.trim())) {
+          setMetaSocialError('Enter a Meta Page access token and numeric Facebook Page ID.');
+          return;
+        }
+        setMetaSocialSaving(true);
+        setMetaSocialError('');
+        const res = await api.integrations.connect('meta_social', {
+          accessToken: metaSocialToken,
+          pageId: metaSocialPageId.trim(),
+          instagramBusinessId: metaInstagramBusinessId.trim() || undefined,
+          accountName: 'Facebook Page ' + metaSocialPageId.trim()
+        });
+        if (!res?.success) throw new Error('Meta Social connection was not verified.');
+        setMarketplaceApps((prev) =>
+          prev.map((item) => item.id === app.id
+            ? { ...item, connected: true, status: 'connected', accountName: res.integration?.accountName }
+            : item)
+        );
+        setMetaSocialToken('');
+        setMetaSocialError('');
+        setSelectedAppForConfig(null);
+        return;
+      }
       if (app.connected) {
         const res = await api.integrations.disconnect(app.id);
         if (res?.success) {
@@ -470,9 +500,11 @@ export default function Integrations() {
         }
       }
     } catch (err: any) {
-      alert(err.message || 'Connecting this app requires a verified provider-specific OAuth or API credential flow.');
+      if (app.id === 'meta_social') setMetaSocialError(err.message || 'Meta Social connection could not be verified.');
+      else alert(err.message || 'Connecting this app requires a verified provider-specific OAuth or API credential flow.');
     } finally {
-      if (selectedAppForConfig?.id === app.id) {
+      if (app.id === 'meta_social') setMetaSocialSaving(false);
+      if (selectedAppForConfig?.id === app.id && app.id !== 'meta_social') {
         setSelectedAppForConfig(null);
       }
     }
@@ -2027,6 +2059,41 @@ export default function Integrations() {
               {selectedAppForConfig.description}
             </p>
 
+            {selectedAppForConfig.id === 'meta_social' && !selectedAppForConfig.connected && (
+              <div className="stack" style={{ gap: 10 }}>
+                <label className="field">
+                  <span>Meta Page access token</span>
+                  <input
+                    type="password"
+                    className="input"
+                    autoComplete="new-password"
+                    value={metaSocialToken}
+                    onChange={(event) => setMetaSocialToken(event.target.value)}
+                    placeholder="Paste a Page access token"
+                  />
+                </label>
+                <label className="field">
+                  <span>Facebook Page ID</span>
+                  <input
+                    className="input"
+                    value={metaSocialPageId}
+                    onChange={(event) => setMetaSocialPageId(event.target.value)}
+                    placeholder="Numeric Page ID"
+                  />
+                </label>
+                <label className="field">
+                  <span>Instagram Business Account ID (optional)</span>
+                  <input
+                    className="input"
+                    value={metaInstagramBusinessId}
+                    onChange={(event) => setMetaInstagramBusinessId(event.target.value)}
+                    placeholder="Numeric Instagram Business ID"
+                  />
+                </label>
+                <p className="hint">Use a Page access token for a Page where the granting user can create content. Facebook publishing requires pages_manage_posts, pages_read_engagement and pages_show_list. Instagram publishing also requires a connected Instagram Business account, instagram_basic and instagram_content_publish, plus a publicly reachable HTTPS image URL. Meta may require App Review / Advanced Access before customer workspaces can use these permissions. The raw token is sent only to the server-side vault and is not returned to this screen.</p>
+                {metaSocialError && <div className="callout callout--danger" role="alert">{metaSocialError}</div>}
+              </div>
+            )}
             <div
               style={{
                 padding: 14,
@@ -2057,9 +2124,10 @@ export default function Integrations() {
               <button
                 type="button"
                 className={`btn btn--sm ${selectedAppForConfig.connected ? 'btn--danger' : 'btn--primary'}`}
+                disabled={selectedAppForConfig.id === 'meta_social' && !selectedAppForConfig.connected && (metaSocialSaving || metaSocialToken.length < 20 || !/^\\d{5,32}$/.test(metaSocialPageId.trim()))}
                 onClick={() => handleToggleMarketplaceApp(selectedAppForConfig)}
               >
-                {selectedAppForConfig.connected ? 'Disconnect App' : 'Authorize & Connect'}
+                {metaSocialSaving ? 'Verifying…' : selectedAppForConfig.connected ? 'Disconnect App' : 'Verify & Connect'}
               </button>
             </div>
           </div>

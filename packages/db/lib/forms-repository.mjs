@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 const VALID_STATUSES = new Set(['draft', 'published', 'archived']);
+const VALID_KINDS = new Set(['form', 'survey', 'quiz']);
 
 function mapFormRow(row) {
   if (!row) return null;
@@ -9,6 +10,7 @@ function mapFormRow(row) {
     agencyId: row.agency_id,
     locationId: row.location_id,
     name: row.name,
+    kind: VALID_KINDS.has(row.kind) ? row.kind : 'form',
     description: row.description || '',
     publicSlug: row.public_slug || null,
     status: row.status,
@@ -35,6 +37,51 @@ function mapSubmissionRow(row) {
     submittedAt: row.submitted_at,
     createdAt: row.created_at
   };
+}
+
+function normalisePublicSlug(value) {
+  const slug = String(value || '').trim().toLowerCase();
+  if (!slug) return null;
+  if (!/^[a-z0-9][a-z0-9-]{0,79}$/.test(slug)) {
+    throw Object.assign(new Error('Public form slug must use 1–80 lowercase letters, numbers or hyphens.'), {
+      code: 'INVALID_PUBLIC_FORM_SLUG'
+    });
+  }
+  return slug;
+}
+
+async function syncPublicIndex(tx, form) {
+  await tx.query(
+    `DELETE FROM forms_public_index
+     WHERE agency_id=$1 AND location_id=$2 AND form_id=$3`,
+    [tx.agencyId, tx.locationId, form.id]
+  );
+
+  if (form.status !== 'published' || !form.published) return;
+  // Match the existing public route contract: the form UUID is the fallback
+  // URL when the editor has not assigned a custom slug.
+  const slug = normalisePublicSlug(form.publicSlug || form.id);
+  if (!slug) return;
+
+  const inserted = await tx.query(
+    `INSERT INTO forms_public_index (slug, agency_id, location_id, form_id)
+     VALUES ($1,$2,$3,$4)
+     ON CONFLICT (slug) DO UPDATE
+       SET agency_id=EXCLUDED.agency_id,
+           location_id=EXCLUDED.location_id,
+           form_id=EXCLUDED.form_id,
+           updated_at=now()
+     WHERE forms_public_index.agency_id=EXCLUDED.agency_id
+       AND forms_public_index.location_id=EXCLUDED.location_id
+       AND forms_public_index.form_id=EXCLUDED.form_id
+     RETURNING slug`,
+    [slug, tx.agencyId, tx.locationId, form.id]
+  );
+  if (!inserted.rows[0]) {
+    throw Object.assign(new Error('This public form URL is already in use by another workspace or form.'), {
+      code: 'PUBLIC_FORM_SLUG_TAKEN'
+    });
+  }
 }
 
 function assertScope(tx, agencyId, locationId) {
@@ -79,28 +126,51 @@ export function createFormsRepository() {
       const scope = assertScope(tx, input.agencyId, input.locationId);
       const id = input.id || randomUUID();
       const name = String(input.name || 'Untitled Form').trim() || 'Untitled Form';
+      const kind = VALID_KINDS.has(input.kind) ? input.kind : 'form';
       const published = Boolean(input.published || input.status === 'published');
       const status = VALID_STATUSES.has(input.status) ? input.status : (published ? 'published' : 'draft');
       const res = await tx.query(
         `INSERT INTO forms (
-          id, agency_id, location_id, name, description, public_slug,
+          id, agency_id, location_id, name, kind, description, public_slug,
           status, published, fields, completion
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
         RETURNING *`,
         [
           id,
           scope.agencyId,
           scope.locationId,
           name,
+          kind,
           input.description || '',
-          input.publicSlug || input.slug || null,
+          normalisePublicSlug(input.publicSlug || input.slug || (published ? id : null)),
           status,
           published,
           JSON.stringify(Array.isArray(input.fields) ? input.fields : []),
           JSON.stringify(input.completion || {})
         ]
       );
-      return mapFormRow(res.rows[0]);
+      const created = mapFormRow(res.rows[0]);
+      await syncPublicIndex(tx, created);
+      return created;
+    },
+
+    async getPublicSlugScope(pool, slugInput) {
+      const slug = String(slugInput || '').trim().toLowerCase();
+      if (!pool || typeof pool.query !== 'function' || !/^[a-z0-9][a-z0-9-]{0,79}$/.test(slug)) return null;
+      const result = await pool.query(
+        `SELECT slug, agency_id, location_id, form_id
+         FROM forms_public_index
+         WHERE slug=$1
+         LIMIT 1`,
+        [slug]
+      );
+      const row = result.rows[0];
+      return row ? {
+        slug: row.slug,
+        agencyId: row.agency_id,
+        locationId: row.location_id,
+        formId: row.form_id
+      } : null;
     },
 
     async updateForm(tx, { agencyId, locationId, id, patch = {} } = {}) {
@@ -108,15 +178,24 @@ export function createFormsRepository() {
       const existing = await this.getForm(tx, { agencyId: scope.agencyId, locationId: scope.locationId, id });
       if (!existing) return null;
 
-      const published = patch.published !== undefined ? Boolean(patch.published) : existing.published;
-      const status = patch.status && VALID_STATUSES.has(patch.status)
+      const requestedStatus = patch.status && VALID_STATUSES.has(patch.status)
         ? patch.status
-        : (patch.published !== undefined ? (published ? 'published' : 'draft') : existing.status);
+        : null;
+      const published = patch.published !== undefined
+        ? Boolean(patch.published)
+        : requestedStatus
+          ? requestedStatus === 'published'
+          : existing.published;
+      const status = requestedStatus || (
+        patch.published !== undefined
+          ? (published ? 'published' : 'draft')
+          : existing.status
+      );
 
       const res = await tx.query(
         `UPDATE forms
-         SET name = $4, description = $5, public_slug = $6, status = $7, published = $8,
-             fields = $9, completion = $10, updated_at = now()
+         SET name = $4, kind = $5, description = $6, public_slug = $7, status = $8, published = $9,
+             fields = $10, completion = $11, updated_at = now()
          WHERE agency_id = $1 AND location_id = $2 AND id = $3
          RETURNING *`,
         [
@@ -124,15 +203,18 @@ export function createFormsRepository() {
           scope.locationId,
           id,
           patch.name ? String(patch.name).trim() : existing.name,
+          patch.kind !== undefined && VALID_KINDS.has(patch.kind) ? patch.kind : existing.kind,
           patch.description !== undefined ? patch.description : existing.description,
-          patch.publicSlug !== undefined ? patch.publicSlug : existing.publicSlug,
+          normalisePublicSlug(patch.publicSlug !== undefined ? patch.publicSlug : existing.publicSlug),
           status,
           published,
           JSON.stringify(Array.isArray(patch.fields) ? patch.fields : existing.fields),
           JSON.stringify(patch.completion !== undefined ? patch.completion : existing.completion)
         ]
       );
-      return mapFormRow(res.rows[0]);
+      const updated = mapFormRow(res.rows[0]);
+      await syncPublicIndex(tx, updated);
+      return updated;
     },
 
     async deleteForm(tx, { agencyId, locationId, id } = {}) {

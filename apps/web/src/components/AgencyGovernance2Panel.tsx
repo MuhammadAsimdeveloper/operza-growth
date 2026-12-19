@@ -72,6 +72,20 @@ export function AgencyGovernance2Panel() {
     loadAll();
   }, []);
 
+  const updateOnboarding = async (patch: { completedSteps?: string[]; dismissed?: boolean }) => {
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const response = await api.agency2.updateOnboarding(patch);
+      setOnboarding(response.onboarding);
+      setFeedback({ tone: 'green', text: 'Agency onboarding progress saved.' });
+    } catch (err: any) {
+      setFeedback({ tone: 'red', text: err?.message || 'Onboarding progress could not be saved.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const saveWorkspace = async () => {
     if (!workspace) return;
     setBusy(true);
@@ -539,15 +553,63 @@ export function AgencyGovernance2Panel() {
 
       {tab === 'onboarding' && onboarding && (
         <div className="stack" style={{ gap: 8 }}>
-          <div style={{ fontSize: 13, fontWeight: 600 }}>
-            Setup Completion: {onboarding.completedCount}/{onboarding.totalCount} ({onboarding.percent}%)
-          </div>
-          {(onboarding.steps || []).map((st: any) => (
-            <div key={st.id} style={{ display: 'flex', justifyContent: 'space-between', padding: 8, border: '1px solid var(--border)', borderRadius: 6, fontSize: 13 }}>
-              <span>{st.label}</span>
-              <Badge tone={st.completed ? 'green' : 'default'}>{st.completed ? 'Complete' : 'Pending'}</Badge>
+          <div className="row row--between" style={{ flexWrap: 'wrap' }}>
+            <div style={{ fontSize: 13, fontWeight: 600 }}>
+              Setup Completion: {onboarding.completedCount}/{onboarding.totalCount} ({onboarding.percent}%)
             </div>
-          ))}
+            <div className="row" style={{ gap: 6 }}>
+              <Badge tone={onboarding.dismissed ? 'amber' : 'default'}>{onboarding.dismissed ? 'Dismissed' : 'In progress'}</Badge>
+              {!onboarding.dismissed && (
+                <button
+                  type="button"
+                  className="btn btn--xs"
+                  disabled={busy}
+                  onClick={() => void updateOnboarding({ dismissed: true })}
+                >
+                  Dismiss checklist
+                </button>
+              )}
+            </div>
+          </div>
+          {(onboarding.steps || []).map((st: any) => {
+            const targetTab: GovTab | null = ({
+              agency_profile: 'workspace',
+              regional_defaults: 'workspace',
+              primary_location: 'locations',
+              team_and_roles: 'team'
+            } as Record<string, GovTab>)[st.id] || null;
+            return (
+              <div key={st.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: 10, border: '1px solid var(--border)', borderRadius: 6, fontSize: 13 }}>
+                <div className="stack" style={{ gap: 3 }}>
+                  <span>{st.label}</span>
+                  <span className="cell-sub">{st.completed ? 'This requirement has been completed.' : 'Open the relevant workspace area to finish this step.'}</span>
+                </div>
+                <div className="row" style={{ gap: 6 }}>
+                  <Badge tone={st.completed ? 'green' : 'default'}>{st.completed ? 'Complete' : 'Pending'}</Badge>
+                  {!st.completed && targetTab && (
+                    <button type="button" className="btn btn--xs" onClick={() => setTab(targetTab)}>Open</button>
+                  )}
+                  {!st.completed && st.id === 'security_review' && (
+                    <button
+                      type="button"
+                      className="btn btn--xs btn--primary"
+                      disabled={busy}
+                      onClick={() => void updateOnboarding({
+                        completedSteps: [...new Set([...(onboarding.completedSteps || []), 'security_review'])]
+                      })}
+                    >
+                      Mark reviewed
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          {onboarding.dismissed && (
+            <button type="button" className="btn btn--xs" style={{ alignSelf: 'flex-start' }} disabled={busy} onClick={() => void updateOnboarding({ dismissed: false })}>
+              Reopen onboarding checklist
+            </button>
+          )}
         </div>
       )}
     </section>

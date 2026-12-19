@@ -27,6 +27,19 @@ export async function handleAnalytics2Routes(req, res, ctx) {
   const userId = actor?.user?.id || actor?.id || 'system';
   const tenantCtx = { agencyId: agency?.id, locationId: activeLocation?.id, actorId: userId };
 
+  const isRead = method === 'GET' ||
+    (method === 'POST' && ['/query', '/export'].includes(subPath));
+  const isManage = method === 'POST' &&
+    ['/dashboards', '/saved-reports', '/schedules', '/alerts'].includes(subPath);
+  if (isRead && !checkActorPermission(actor, 'reports:read')) {
+    sendJson(res, 403, { error: 'Report read permission required.', code: 'FORBIDDEN' });
+    return true;
+  }
+  if (isManage && !checkActorPermission(actor, 'reports:manage', ['agency:manage'])) {
+    sendJson(res, 403, { error: 'Report management permission required.', code: 'FORBIDDEN' });
+    return true;
+  }
+
   if (method === 'GET' && subPath === '/catalog') {
     sendJson(res, 200, { count: METRIC_CATALOG_V2.length, metrics: METRIC_CATALOG_V2 });
     return true;
@@ -156,10 +169,14 @@ export async function handleAnalytics2Routes(req, res, ctx) {
   }
 
   if (method === 'POST' && subPath === '/export') {
+    if (!checkActorPermission(actor, 'reports:export', ['reports:manage', 'agency:manage'])) {
+      sendJson(res, 403, { error: 'Report export permission required.', code: 'FORBIDDEN' });
+      return true;
+    }
     const body = await readBody(req);
     try {
       const result = await runInTenantTx(pgPool, tenantCtx, tx =>
-        analyticsRepo.runCustomReport(tx, { ...(body || {}), actorPermissions: actor?.scopes || ['*'] })
+        analyticsRepo.runCustomReport(tx, { ...(body || {}), actorPermissions: resolveActorPermissions(actor) })
       );
       const redacted = redactExportRows(result.rows, { allowPii: false });
       const format = body?.format === 'csv' ? 'csv' : 'json';

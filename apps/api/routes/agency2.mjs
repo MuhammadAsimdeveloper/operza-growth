@@ -414,7 +414,18 @@ export async function handleAgency2Routes(req, res, ctx) {
       return true;
     }
     if (method === 'PATCH') {
+      if (!requireAdminOrPerm(actor, 'agency:settings:write')) {
+        sendJson(res, 403, { error: 'Agency settings permission required to update onboarding progress.', code: 'FORBIDDEN' });
+        return true;
+      }
       const body = await readBody(req);
+      const allowedSteps = new Set(['agency_profile', 'regional_defaults', 'primary_location', 'team_and_roles', 'security_review']);
+      if (body?.completedSteps !== undefined &&
+          (!Array.isArray(body.completedSteps) ||
+           body.completedSteps.some(step => typeof step !== 'string' || !allowedSteps.has(step)))) {
+        sendJson(res, 400, { error: 'Onboarding contains an unknown setup step.', code: 'INVALID_ONBOARDING_STEPS' });
+        return true;
+      }
       if (pgPool) {
         const onboarding = await runInTenantTx(pgPool, tenantCtx, tx => govRepo.updateOnboardingState(tx, body || {}));
         sendJson(res, 200, { onboarding });

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Icon } from '../components/Icon';
 import { Badge, StatusBadge } from '../components/ui';
-import { api } from '../lib/api';
+import { api, request } from '../lib/api';
 
 interface BrandingConfig {
   platformName: string;
@@ -29,8 +29,8 @@ export default function Branding() {
     subdomain: 'agency-alpha',
     customDomain: 'portal.alpha-growth.io',
     cnameTarget: 'cname.operza.io',
-    isDomainVerified: true,
-    sslActive: true,
+    isDomainVerified: false,
+    sslActive: false,
     logoUrl: '',
     faviconUrl: '',
     primaryColor: '#4f46e5',
@@ -38,7 +38,7 @@ export default function Branding() {
     supportEmail: 'support@operza.io',
     senderName: 'Alpha Growth Operations',
     senderEmail: 'hello@alpha-growth.io',
-    isDkimVerified: true,
+    isDkimVerified: false,
     portalWelcomeHeading: 'Client Portal · Welcome',
     portalWelcomeSubhead: 'Manage your projects, live pipeline, invoices, and appointments.',
   });
@@ -47,6 +47,17 @@ export default function Branding() {
   const [savedBanner, setSavedBanner] = useState(false);
   const [verifyingDomain, setVerifyingDomain] = useState(false);
   const [verifyingEmail, setVerifyingEmail] = useState(false);
+  const [emailAuthDomain, setEmailAuthDomain] = useState('');
+  const [emailAuthRecordsJson, setEmailAuthRecordsJson] = useState('[\\n  { "type": "TXT", "host": "@", "value": "paste the SPF TXT value from your email provider" },\\n  { "type": "CNAME", "host": "s1._domainkey", "value": "paste the DKIM CNAME target from your email provider" }\\n]');
+  const [emailAuthNotice, setEmailAuthNotice] = useState('');
+  const [emailAuthError, setEmailAuthError] = useState('');
+  const [emailAuthBusy, setEmailAuthBusy] = useState(false);
+
+  const emailAuthQuery = useQuery<{ domains?: any[] }>({
+    queryKey: ['email-domains'],
+    queryFn: () => request('/api/email-domains'),
+    staleTime: 30_000
+  });
 
   const { data: domainRecords } = useQuery({
     queryKey: ['custom-domains'],
@@ -90,6 +101,44 @@ export default function Branding() {
       console.error('Domain verification failed:', err);
     } finally {
       setVerifyingDomain(false);
+    }
+  };
+
+  const saveEmailAuthRequirements = async () => {
+    setEmailAuthBusy(true);
+    setEmailAuthError('');
+    setEmailAuthNotice('');
+    try {
+      const requiredRecords = JSON.parse(emailAuthRecordsJson);
+      if (!Array.isArray(requiredRecords)) throw new Error('DNS records must be a JSON array.');
+      await request('/api/email-domains', {
+        method: 'POST',
+        body: JSON.stringify({ domain: emailAuthDomain, requiredRecords })
+      });
+      await emailAuthQuery.refetch();
+      setEmailAuthNotice('Required DNS records saved. Add these exact values at your DNS host, then run verification.');
+    } catch (error) {
+      setEmailAuthError(error instanceof SyntaxError ? 'DNS record JSON is invalid.' : error instanceof Error ? error.message : 'Could not save email DNS records.');
+    } finally {
+      setEmailAuthBusy(false);
+    }
+  };
+
+  const verifyEmailAuthRequirements = async (domainId: string) => {
+    setEmailAuthBusy(true);
+    setEmailAuthError('');
+    setEmailAuthNotice('');
+    try {
+      const result = await request<any>('/api/email-domains/' + encodeURIComponent(domainId) + '/verify', {
+        method: 'POST',
+        body: '{}'
+      });
+      await emailAuthQuery.refetch();
+      setEmailAuthNotice(result.message || (result.verified ? 'Email DNS verified.' : 'DNS records are not all verified yet.'));
+    } catch (error) {
+      setEmailAuthError(error instanceof Error ? error.message : 'Email DNS verification failed.');
+    } finally {
+      setEmailAuthBusy(false);
     }
   };
 
@@ -184,6 +233,57 @@ export default function Branding() {
           <Icon name="check" size={16} /> White-label branding and custom domain settings updated successfully.
         </div>
       )}
+
+      <section className="card" style={{ marginBottom: 18, padding: 18 }}>
+        <div className="card__head">
+          <div>
+            <strong>Email authentication &amp; deliverability</strong>
+            <div className="cell-sub">Verify the DNS records supplied by your actual email provider. A DNS match does not guarantee inbox placement.</div>
+          </div>
+          <Badge />
+        </div>
+        <div className="form-grid" style={{ marginTop: 14 }}>
+          <label className="field">
+            <span>Sending domain</span>
+            <input className="input" value={emailAuthDomain} onChange={(event) => setEmailAuthDomain(event.target.value)} placeholder="mail.example.com" />
+          </label>
+          <label className="field">
+            <span>Required TXT / CNAME records (JSON)</span>
+            <textarea className="textarea" rows={6} value={emailAuthRecordsJson} onChange={(event) => setEmailAuthRecordsJson(event.target.value)} />
+          </label>
+        </div>
+        <div className="row" style={{ justifyContent: 'flex-end', marginTop: 10 }}>
+          <button className="btn btn--secondary" type="button" disabled={emailAuthBusy || !emailAuthDomain.trim()} onClick={() => void saveEmailAuthRequirements()}>
+            {emailAuthBusy ? 'Saving…' : 'Save DNS requirements'}
+          </button>
+        </div>
+        {emailAuthError && <div className="callout callout--danger" role="alert" style={{ marginTop: 10 }}>{emailAuthError}</div>}
+        {emailAuthNotice && <div className="callout callout--info" role="status" style={{ marginTop: 10 }}>{emailAuthNotice}</div>}
+        <div className="stack" style={{ gap: 10, marginTop: 14 }}>
+          {(emailAuthQuery.data?.domains || []).map((domain: any) => (
+            <div className="card" key={domain.id} style={{ padding: 12 }}>
+              <div className="row row--between">
+                <strong>{domain.domain}</strong>
+                <StatusBadge status={domain.status === 'verified' ? 'active' : domain.status === 'failed' ? 'error' : 'pending'} />
+              </div>
+              <div className="cell-sub">{domain.provider} · {domain.last_checked_at ? 'Last checked ' + new Date(domain.last_checked_at).toLocaleString() : 'Not checked yet'}</div>
+              <div className="stack" style={{ gap: 6, marginTop: 8 }}>
+                {(Array.isArray(domain.observed_records) ? domain.observed_records : []).map((record: any) => (
+                  <div key={record.type + ':' + record.host} className="row row--between">
+                    <span className="cell-sub">{record.type} · {record.host}</span>
+                    <StatusBadge status={record.matched ? 'active' : 'error'} />
+                  </div>
+                ))}
+              </div>
+              <div className="row" style={{ justifyContent: 'flex-end', marginTop: 8 }}>
+                <button className="btn btn--secondary btn--sm" type="button" disabled={emailAuthBusy} onClick={() => void verifyEmailAuthRequirements(domain.id)}>Verify DNS</button>
+              </div>
+            </div>
+          ))}
+          {emailAuthQuery.isLoading && <div className="cell-sub">Loading email domains…</div>}
+          {!emailAuthQuery.isLoading && !(emailAuthQuery.data?.domains || []).length && <div className="cell-sub">No email sending domains configured for this workspace.</div>}
+        </div>
+      </section>
 
       <div className="grid grid--2" style={{ gap: 18, alignItems: 'start' }}>
         {/* Left Column: Domain & Identity */}

@@ -177,3 +177,143 @@ test('Agency API: non-admin member cannot invite team members or escalate roles'
   await handleAgencyRoutes(roleReq.req, roleReq.res, { ...ctx, method: 'PUT', pathname: '/api/agency/team/m-user/role', readBody: roleReq.readBody, sendJson: roleReq.sendJson });
   assert.equal(roleReq.getResult().statusCode, 403);
 });
+
+
+test('Forms API scores quiz submissions from saved answer points on the server', async () => {
+  const { state, ctx } = makeCtx();
+  state.records.forms.push({
+    id: 'quiz-1',
+    agencyId: 'agency-1',
+    locationId: 'loc-1',
+    name: 'AI Basics',
+    publicSlug: 'ai-basics-quiz',
+    kind: 'quiz',
+    status: 'published',
+    published: true,
+    fields: [
+      { id: 'q1', label: 'What is AI?', type: 'select', required: true, options: ['A', 'B'], points: { A: 2, B: 0 } },
+      { id: 'q2', label: 'Which language?', type: 'select', required: true, options: ['Python', 'HTML'], points: { Python: 3, HTML: 0 }, showIf: { fieldId: 'q1', equals: 'A' } }
+    ],
+    completion: { showScore: true, passingScore: 4 },
+    submissions: 0
+  });
+  const request = makeReqRes({
+    method: 'POST',
+    pathname: '/api/forms/submit/ai-basics-quiz',
+    body: { answers: { firstName: 'Jane', email: 'jane@example.com', q1: 'A', q2: 'Python' } }
+  });
+  await handleFormsRoutes(request.req, request.res, {
+    ...ctx,
+    method: 'POST',
+    pathname: '/api/forms/submit/ai-basics-quiz',
+    readBody: request.readBody,
+    sendJson: request.sendJson
+  });
+  assert.equal(request.getResult().statusCode, 200);
+  assert.deepEqual(request.getResult().jsonBody.quizResult, {
+    score: 5,
+    maxScore: 5,
+    passed: true,
+    percentage: 100,
+    visibleFieldIds: ['q1', 'q2'],
+    categoryScores: [],
+    resultTier: null
+  });
+  assert.equal(state.records.formSubmissions[0].quizResult.score, 5);
+});
+
+test('Forms API resolves public quiz pages from the PostgreSQL slug index without JSON state', async () => {
+  const formId = '77777777-7777-4777-8777-777777777777';
+  const formRow = {
+    id: formId,
+    agency_id: 'agency-db',
+    location_id: 'location-db',
+    name: 'Published AI Quiz',
+    kind: 'quiz',
+    description: 'A public quiz.',
+    public_slug: 'published-ai-quiz',
+    status: 'published',
+    published: true,
+    fields: [{ id: 'q1', label: 'Question', type: 'select', required: true, options: ['A', 'B'], points: { A: 1, B: 0 } }],
+    completion: { showScore: true },
+    submissions_count: 4,
+    created_at: '2026-12-17T00:00:00.000Z',
+    updated_at: '2026-12-17T00:00:00.000Z'
+  };
+  const poolQueries = [];
+  const clientQueries = [];
+  const pool = {
+    async query(sql, params = []) {
+      poolQueries.push({ sql, params });
+      if (sql.includes('FROM forms_public_index')) {
+        return {
+          rows: [{
+            slug: 'published-ai-quiz',
+            agency_id: 'agency-db',
+            location_id: 'location-db',
+            form_id: formId
+          }]
+        };
+      }
+      throw new Error('Unexpected pool query: ' + sql);
+    },
+    async connect() {
+      return {
+        async query(sql, params = []) {
+          clientQueries.push({ sql, params });
+          if (sql.includes('SELECT * FROM forms')) return { rows: [formRow], rowCount: 1 };
+          return { rows: [], rowCount: 0 };
+        },
+        release() {}
+      };
+    }
+  };
+  const { ctx } = makeCtx({
+    pgPool: pool,
+    state: { agencies: [], locations: [], records: { forms: [] } }
+  });
+  const request = makeReqRes({ method: 'GET', pathname: '/api/forms/public/published-ai-quiz' });
+
+  await handleFormsRoutes(request.req, request.res, {
+    ...ctx,
+    method: 'GET',
+    pathname: '/api/forms/public/published-ai-quiz',
+    readBody: request.readBody,
+    sendJson: request.sendJson
+  });
+
+  assert.equal(request.getResult().statusCode, 200);
+  assert.equal(request.getResult().jsonBody.id, formId);
+  assert.equal(request.getResult().jsonBody.kind, 'quiz');
+  assert.equal(request.getResult().jsonBody.fields[0].id, 'q1');
+  assert.deepEqual(poolQueries[0].params, ['published-ai-quiz']);
+  assert.ok(clientQueries.some((call) => call.sql.includes('set_config')));
+  const formQuery = clientQueries.find((call) => call.sql.includes('SELECT * FROM forms'));
+  assert.deepEqual(formQuery.params, ['agency-db', 'location-db', formId]);
+});
+
+test('Forms API returns 404 for an unknown public slug without scanning tenant form rows', async () => {
+  const pool = {
+    async query(sql, params = []) {
+      assert.match(sql, /FROM forms_public_index/);
+      assert.deepEqual(params, ['missing-form']);
+      return { rows: [] };
+    },
+    async connect() {
+      throw new Error('Tenant connection must not be opened for an unknown slug.');
+    }
+  };
+  const { ctx } = makeCtx({
+    pgPool: pool,
+    state: { agencies: [], locations: [], records: { forms: [] } }
+  });
+  const request = makeReqRes({ method: 'GET', pathname: '/api/forms/public/missing-form' });
+  await handleFormsRoutes(request.req, request.res, {
+    ...ctx,
+    method: 'GET',
+    pathname: '/api/forms/public/missing-form',
+    readBody: request.readBody,
+    sendJson: request.sendJson
+  });
+  assert.equal(request.getResult().statusCode, 404);
+});

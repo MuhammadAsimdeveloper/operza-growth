@@ -9,6 +9,94 @@ function sha256(data) {
   return crypto.createHash('sha256').update(JSON.stringify(data)).digest('hex');
 }
 
+function emailAddresses(value) {
+  const entries = Array.isArray(value) ? value : [value];
+  return [...new Set(entries.map((item) =>
+    typeof item === 'string' ? item : item?.email
+  ).filter((email) => typeof email === 'string')
+    .map((email) => email.trim().toLowerCase())
+    .filter((email) => /^[^\\s@<>]+@[^\\s@<>]+\\.[^\\s@<>]+$/.test(email)) )];
+}
+
+/**
+ * Blocks any tenant email address recorded as bounced, complained, or unsubscribed.
+ * The hash lookup runs inside the same tenant's RLS context and never stores plaintext email.
+ */
+export async function assertEmailRecipientsNotSuppressed({
+  pool,
+  tenantId,
+  locationId,
+  recipients
+} = {}) {
+  let addresses = emailAddresses(recipients);
+
+  if (!pool || typeof pool.connect !== 'function' || !tenantId || !locationId) {
+    if (addresses.length) {
+      throw new PermanentJobError(
+        'Tenant email suppression storage is unavailable; outbound email is blocked.',
+        'EMAIL_SUPPRESSION_STORAGE_UNAVAILABLE'
+      );
+    }
+    return { checked: 0 };
+  }
+
+  const rawRecipients = (Array.isArray(recipients) ? recipients : [recipients])
+    .filter((value) => typeof value === 'string')
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const contactIds = rawRecipients.filter((value) => /^[a-f0-9-]{36}$/i.test(value));
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(
+      "SELECT set_config('app.agency_id', $1, true), set_config('app.location_id', $2, true)",
+      [tenantId, locationId]
+    );
+    if (contactIds.length) {
+      const contacts = await client.query(
+        `SELECT body->>'email' AS email
+         FROM location_records
+         WHERE agency_id=$1 AND location_id=$2 AND collection='contacts'
+           AND id::text = ANY($3::text[])`,
+        [tenantId, locationId, contactIds]
+      );
+      addresses = [...new Set([
+        ...addresses,
+        ...emailAddresses((contacts.rows || []).map((row) => row.email))
+      ])];
+    }
+    if (!addresses.length) {
+      await client.query('COMMIT');
+      return { checked: 0 };
+    }
+    for (const email of addresses) {
+      const emailHash = crypto.createHash('sha256').update(email).digest('hex');
+      const result = await client.query(
+        `SELECT suppression_type
+         FROM email_suppressions
+         WHERE agency_id=$1 AND location_id=$2
+           AND channel='email' AND email_sha256=$3
+         LIMIT 1`,
+        [tenantId, locationId, emailHash]
+      );
+      if (result.rows[0]) {
+        throw new PermanentJobError(
+          'Outbound email to this address is blocked by a ' + result.rows[0].suppression_type + ' suppression.',
+          'EMAIL_RECIPIENT_SUPPRESSED'
+        );
+      }
+    }
+    await client.query('COMMIT');
+    return { checked: addresses.length };
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 /**
  * Authoritatively verifies consent records from PostgreSQL communication_consents table.
  * Strictly fails closed: never fabricates consent evidence from a Boolean flag
@@ -305,6 +393,15 @@ export async function executeDurableProviderAction({
     }
   }
 
+  if (channel === 'email') {
+    await assertEmailRecipientsNotSuppressed({
+      pool,
+      tenantId,
+      locationId: locId,
+      recipients: payload?.to || payload?.email
+    });
+  }
+
   // Dispatch to remote provider
   let dispatchRes;
   let dispatchErr = null;
@@ -418,6 +515,9 @@ export function createRealCrmActions({
         if (!structuredConsent) {
           throw new PermanentJobError(`Communication consent missing or revoked for ${to} on email`, 'CONSENT_REQUIRED');
         }
+        await assertEmailRecipientsNotSuppressed({
+          pool, tenantId, locationId: locId, recipients: to
+        });
         return adapter.dispatch({
           secret,
           config: { senderEmail: 'notifications@operza.io', senderName: 'Operza Automation' },
@@ -2361,6 +2461,15 @@ export function createTrustedWorkerHandlers({
             }).catch(() => {});
           }
           throw new PermanentJobError(`Communication consent missing or revoked for contact ${contactId} on ${channel}`, 'CONSENT_REQUIRED');
+        }
+
+        if (channel === 'email') {
+          await assertEmailRecipientsNotSuppressed({
+            pool,
+            tenantId,
+            locationId: targetLocationId,
+            recipients: payload.input?.to || payload.input?.email
+          });
         }
 
         let dispatchRes;

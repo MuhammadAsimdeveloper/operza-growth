@@ -5,7 +5,21 @@
  * human approval gating, idempotency, and audit recording.
  */
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+
+function stableJson(value) {
+  if (Array.isArray(value)) return '[' + value.map(stableJson).join(',') + ']';
+  if (value && typeof value === 'object') {
+    return '{' + Object.keys(value).sort().map((key) =>
+      JSON.stringify(key) + ':' + stableJson(value[key])
+    ).join(',') + '}';
+  }
+  return JSON.stringify(value);
+}
+
+function digestToolArgs(args) {
+  return createHash('sha256').update(stableJson(args)).digest('hex');
+}
 
 export const TOOL_RISK_CLASSES = Object.freeze({
   READ_ONLY: 'read_only',
@@ -191,7 +205,9 @@ export function createAiToolRegistry({ integrationSdk = null, auditSink = null }
         approvalEvidence &&
         approvalEvidence.status === 'approved' &&
         approvalEvidence.toolId === tool.id &&
-        approvalEvidence.approvedByActorId
+        approvalEvidence.approvedByActorId &&
+        typeof approvalEvidence.inputDigest === 'string' &&
+        approvalEvidence.inputDigest === digestToolArgs(args)
       );
       if (!approved) {
         return {

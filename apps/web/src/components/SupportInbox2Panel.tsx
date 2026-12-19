@@ -55,6 +55,7 @@ export function SupportInbox2Panel({ fallbackConversations = [] }: { fallbackCon
   const [composerMode, setComposerMode] = useState<'public_reply' | 'internal_note'>('public_reply');
   const [composerBody, setComposerBody] = useState<string>('');
   const [aiNotice, setAiNotice] = useState<string | null>(null);
+  const [aiProcessingConsent, setAiProcessingConsent] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: 'green' | 'amber' | 'red'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [ticketSubject, setTicketSubject] = useState('');
@@ -94,6 +95,7 @@ export function SupportInbox2Panel({ fallbackConversations = [] }: { fallbackCon
 
   const openDetail = async (id: string) => {
     setSelectedId(id);
+    setAiProcessingConsent(false);
     setAiNotice(null);
     setFeedback(null);
     try {
@@ -140,12 +142,17 @@ export function SupportInbox2Panel({ fallbackConversations = [] }: { fallbackCon
 
   const handleAiAssist = async () => {
     if (!detail?.conversation?.id) return;
+    if (!aiProcessingConsent) {
+      setAiNotice('Confirm that this workspace is authorised to send redacted conversation content to the configured AI provider.');
+      return;
+    }
     setBusy(true);
     setAiNotice(null);
     try {
       const res = await api.support.aiSuggest(detail.conversation.id, {
         messages: detail.messages || [],
         contact: customer360?.contact || null,
+        aiProcessingConsent: true,
       });
       if (!res.aiAvailable) {
         setAiNotice(res.message || 'AI drafting unavailable: no live AI provider configured.');
@@ -158,6 +165,7 @@ export function SupportInbox2Panel({ fallbackConversations = [] }: { fallbackCon
       setAiNotice(err?.message || 'AI suggestion request failed.');
     } finally {
       setBusy(false);
+      setAiProcessingConsent(false);
     }
   };
 
@@ -416,7 +424,7 @@ export function SupportInbox2Panel({ fallbackConversations = [] }: { fallbackCon
                   >
                     Internal Note (Private)
                   </button>
-                  <button type="button" className="btn btn--xs" onClick={handleAiAssist} disabled={busy}>
+                  <button type="button" className="btn btn--xs" onClick={handleAiAssist} disabled={busy || !aiProcessingConsent}>
                     <Icon name="sparkles" size={12} /> AI Draft
                   </button>
                   {savedReplies.length > 0 && (
@@ -435,6 +443,15 @@ export function SupportInbox2Panel({ fallbackConversations = [] }: { fallbackCon
                   )}
                 </div>
 
+                <label className="support-ai-consent" style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 11, lineHeight: 1.5, color: 'var(--text-3)' }}>
+                  <input
+                    type="checkbox"
+                    style={{ marginTop: 2, accentColor: 'var(--accent)' }}
+                    checked={aiProcessingConsent}
+                    onChange={(event) => setAiProcessingConsent(event.target.checked)}
+                  />
+                  <span>I confirm this workspace is authorised to send redacted conversation content to its configured AI provider for drafting. Drafts are never sent automatically.</span>
+                </label>
                 {aiNotice && <div className="cell-sub">{aiNotice}</div>}
 
                 <textarea

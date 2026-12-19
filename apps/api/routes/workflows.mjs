@@ -23,8 +23,12 @@ import { createPendingApproval, resolvePendingApproval } from '../../../packages
 import { produceWorkflowResumeEvent } from '../../../packages/platform-core/src/outbox-producer.mjs';
 import { handleWorkflows2Routes } from './workflows2.mjs';
 import { checkActorPermission } from '../../../packages/platform-core/src/security/route-authz.mjs';
+import { exportWorkflowPackage, importWorkflowPackage } from '../../../packages/workflow-engine/src/workflow-package.mjs';
+import { parseStructuredDraft } from '../../../packages/platform-core/src/ai/content-drafts.mjs';
+import { createAi2Repository } from '../../../packages/db/lib/ai-2-repository.mjs';
 
 const workflowsRepo = createWorkflowsRepository();
+const aiUsageRepo = createAi2Repository();
 
 function checkScope(actor, requiredScope, alternativeScopes = []) {
   return checkActorPermission(actor, requiredScope, alternativeScopes);
@@ -158,6 +162,102 @@ export async function handleWorkflowsRoutes(req, res, ctx) {
     isStagingOrProd,
     platformDbEnabled
   } = ctx;
+
+  if (method === 'POST' && pathname === '/api/workflows/ai-draft') {
+    if (!actor || !agency?.id || !activeLocation?.id) {
+      sendJson(res, 401, { error: 'Authenticated agency and workspace context required.', code: 'TENANT_CONTEXT_REQUIRED' });
+      return true;
+    }
+    if (!checkScope(actor, 'workflows:write')) {
+      sendJson(res, 403, { error: 'Workflow write permission required.', code: 'FORBIDDEN' });
+      return true;
+    }
+    if (!pgPool) {
+      sendJson(res, 503, { error: 'AI workflow drafts require PostgreSQL for durable usage attribution.', code: 'AI_USAGE_STORAGE_UNAVAILABLE' });
+      return true;
+    }
+    const body = await readBody(req);
+    const brief = String(body?.brief || '').trim();
+    if (brief.length < 20 || brief.length > 5000) {
+      sendJson(res, 400, { error: 'Provide a workflow brief between 20 and 5,000 characters.', code: 'INVALID_AI_BRIEF' });
+      return true;
+    }
+    const gateway = ctx.aiProviderGateway;
+    const models = gateway?.listModels?.() || [];
+    const selected = models.find(model =>
+      model.available &&
+      model.capabilities?.textGeneration &&
+      (!body?.providerId || model.provider === body.providerId) &&
+      (!body?.modelId || model.id === body.modelId)
+    );
+    if (!selected || typeof gateway?.complete !== 'function') {
+      sendJson(res, 503, {
+        error: 'No executable text-generation provider is configured for workflow drafts.',
+        code: 'AI_PROVIDER_UNAVAILABLE'
+      });
+      return true;
+    }
+
+    const tenantCtx = {
+      agencyId: agency.id,
+      locationId: activeLocation.id,
+      actorId: actor?.user?.id || actor?.id || 'system'
+    };
+    try {
+      const governance = await runInTenantTx(pgPool, tenantCtx, tx => aiUsageRepo.getAgencyAiUsageSummary(tx));
+      if (governance.hardLimit && governance.spentMicrocents >= governance.monthlyBudgetMicrocents) {
+        sendJson(res, 402, { error: 'The agency AI budget has been reached.', code: 'AI_BUDGET_EXCEEDED', governance });
+        return true;
+      }
+
+      let completion;
+      let imported;
+      try {
+        completion = await gateway.complete({
+          providerId: selected.provider,
+          model: selected.id,
+          temperature: 0.25,
+          maxTokens: 3000,
+          messages: [
+            {
+              role: 'system',
+              content: 'You are Operza Automation Architect. Return only JSON in this exact form: {"format":"operza.workflow","version":1,"exportedAt":"2026-12-17T00:00:00.000Z","workflow":{"id":"ai-draft","name":"...","status":"draft","trigger":{"kind":"form","detail":"..."},"actions":[{"id":"step-1","kind":"tag","label":"...","config":{"tag":"..."}}],"enrolled":0,"completed":0}}. Supported triggers: form, tag, appointment, invoice, payment, webhook, schedule. Supported actions: sms, email, wait, tag, task, webhook, condition. Supported action config keys: method, url, tag, title, dueInDays, rule. For webhook actions, use a public non-secret URL only; never include API keys, tokens, credentials, authorization headers or credential query parameters. Conditions use rule {"field":"tag|status|company|email","operator":"is|is_not|contains","value":"..."} and optional yes/no action arrays. Create 2-8 practical steps, unique IDs, safe defaults, and do not invent provider connections. All messages, email and SMS actions remain drafts requiring the workspace's existing send-consent and approval checks. Do not publish, enroll contacts or execute anything.'
+            },
+            { role: 'user', content: 'Create an editable automation workflow for this business request:\n' + brief }
+          ]
+        });
+        const bundle = parseStructuredDraft(completion.content);
+        imported = importWorkflowPackage(bundle, {
+          idFactory: prefix => prefix + '_' + randomUUID()
+        });
+      } finally {
+        if (completion?.usage) {
+          await runInTenantTx(pgPool, tenantCtx, tx => aiUsageRepo.recordUsageEvent(tx, {
+            userId: tenantCtx.actorId,
+            provider: selected.provider,
+            model: selected.id,
+            requestType: 'chat',
+            inputTokens: completion.usage.inputTokens,
+            outputTokens: completion.usage.outputTokens,
+            estimatedCostMicrocents: completion.usage.estimatedCostMicrocents,
+            actualProviderCostMicrocents: completion.usage.actualProviderCostMicrocents
+          }));
+        }
+      }
+      sendJson(res, 200, {
+        draft: imported,
+        validation: { valid: true, format: 'operza.workflow', version: 1 },
+        usage: completion.usage
+      });
+      return true;
+    } catch (error) {
+      sendJson(res, error.code === 'AI_BUDGET_EXCEEDED' ? 402 : 422, {
+        error: error.message || 'AI workflow draft generation failed.',
+        code: error.code || 'AI_WORKFLOW_DRAFT_INVALID'
+      });
+      return true;
+    }
+  }
 
   const isWorkflowRoute =
     pathname.startsWith('/api/crm/workflows') ||
@@ -1166,6 +1266,103 @@ export async function handleWorkflowsRoutes(req, res, ctx) {
 
   if (isDefinitionsPath) {
     if (!requireTenantContext()) return true;
+
+    // Portable Operza workflow packages: import always creates a new draft;
+    // export removes credential material and validates the supported package schema.
+    if (method === 'POST' && ['/api/workflows/import', '/api/crm/workflows/import'].includes(pathname)) {
+      if (!checkScope(actor, 'workflows:write')) {
+        sendJson(res, 403, { error: "Insufficient scope: workflows:write", code: 'INSUFFICIENT_SCOPES' });
+        return true;
+      }
+      try {
+        const body = await readBody(req);
+        const imported = importWorkflowPackage(body?.package || body, {
+          idFactory: (prefix) => prefix + '_' + randomUUID()
+        });
+        const workflowData = {
+          name: imported.name,
+          status: 'draft',
+          triggerType: imported.trigger.kind,
+          triggerConfig: imported.trigger,
+          nodes: imported.actions
+        };
+        if (pgPool) {
+          const created = await runInTenantTx(pgPool, tenantCtx, tx =>
+            workflowsRepo.createWorkflow(tx, workflowData)
+          );
+          auditLog?.('crm.workflows.imported', actor, { id: created.id });
+          broadcast?.('crm.workflows.created', created);
+          sendJson(res, 201, { workflow: created, importedAs: 'draft' });
+          return true;
+        }
+        const now = new Date().toISOString();
+        const newWorkflow = {
+          id: imported.id,
+          agencyId: agency.id,
+          locationId: activeLocation.id,
+          name: imported.name,
+          status: 'draft',
+          triggerType: imported.trigger.kind,
+          triggerConfig: imported.trigger,
+          trigger: imported.trigger,
+          actions: imported.actions,
+          nodes: imported.actions,
+          version: 1,
+          createdAt: now,
+          updatedAt: now
+        };
+        state.records.workflows = state.records.workflows || [];
+        state.records.workflows.push(newWorkflow);
+        await saveState();
+        auditLog?.('crm.workflows.imported', actor, { id: newWorkflow.id });
+        broadcast?.('crm.workflows.created', newWorkflow);
+        sendJson(res, 201, { workflow: newWorkflow, importedAs: 'draft' });
+      } catch (error) {
+        sendJson(res, 400, {
+          error: error.message || 'Workflow package could not be imported.',
+          code: error.code || 'WORKFLOW_PACKAGE_IMPORT_FAILED'
+        });
+      }
+      return true;
+    }
+
+    const workflowExportMatch = pathname.match(/^\\/api\\/(?:crm\\/)?workflows\\/([^/]+)\\/export$/);
+    if (method === 'GET' && workflowExportMatch) {
+      if (!checkScope(actor, 'workflows:read')) {
+        sendJson(res, 403, { error: "Insufficient scope: workflows:read", code: 'INSUFFICIENT_SCOPES' });
+        return true;
+      }
+      const workflowId = workflowExportMatch[1];
+      try {
+        const workflow = pgPool
+          ? await runInTenantTx(pgPool, tenantCtx, tx => workflowsRepo.getWorkflowById(tx, workflowId))
+          : (state?.records?.workflows || []).find(item =>
+              item.id === workflowId &&
+              item.agencyId === agency.id &&
+              (!item.locationId || item.locationId === activeLocation.id)
+            );
+        if (!workflow) {
+          sendJson(res, 404, { error: 'Workflow not found', code: 'WORKFLOW_NOT_FOUND' });
+          return true;
+        }
+        const packageData = exportWorkflowPackage({
+          ...workflow,
+          status: workflow.status === 'published' ? 'published' : 'draft',
+          trigger: workflow.trigger || {
+            kind: workflow.triggerType || 'manual',
+            ...(workflow.triggerConfig || {})
+          },
+          actions: workflow.actions || workflow.nodes || []
+        });
+        sendJson(res, 200, { package: packageData });
+      } catch (error) {
+        sendJson(res, 400, {
+          error: error.message || 'Workflow package could not be exported.',
+          code: error.code || 'WORKFLOW_PACKAGE_EXPORT_FAILED'
+        });
+      }
+      return true;
+    }
 
     // GET — List Workflows
     if (method === 'GET' && (pathname === '/api/crm/workflows' || pathname === '/api/workflows')) {
