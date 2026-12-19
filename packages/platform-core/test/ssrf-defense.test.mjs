@@ -30,6 +30,10 @@ test('isPrivateIpAddress: identifies and blocks RFC 1918, loopbacks, link-local,
   assert.equal(isPrivateIpAddress('fe80::1'), true);
   assert.equal(isPrivateIpAddress('fc00::1'), true);
   assert.equal(isPrivateIpAddress('fd12:3456:789a:1::1'), true);
+  // IPv4-mapped IPv6 addresses must not bypass private IPv4 checks.
+  assert.equal(isPrivateIpAddress('::ffff:127.0.0.1'), true);
+  assert.equal(isPrivateIpAddress('::ffff:7f00:1'), true);
+  assert.equal(isPrivateIpAddress('0:0:0:0:0:ffff:7f00:1'), true);
 
   // Public IP addresses (should return false)
   assert.equal(isPrivateIpAddress('8.8.8.8'), false);
