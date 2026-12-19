@@ -64,7 +64,7 @@ jobs:
         run: node --test apps/api/test/zapier-authz.test.mjs apps/api/test/zapier-endpoints.test.mjs
 
       - name: Developer API Key & Webhook Security Regressions
-        run: node --test apps/api/test/developer-security.test.mjs
+        run: node --test apps/api/test/developer-security.test.mjs packages/platform-core/test/ssrf-defense.test.mjs
 
       - name: Zero-Trust Security Coverage Gate
         run: node scripts/security-coverage-gate.mjs
