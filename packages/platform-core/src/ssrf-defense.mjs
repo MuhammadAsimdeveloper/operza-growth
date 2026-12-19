@@ -26,6 +26,7 @@ const PRIVATE_IPV4_PATTERNS = [
   /^198\.51\.100\./,                          // TEST-NET-2
   /^203\.0\.113\./,                           // TEST-NET-3
   /^224\./,                                   // Multicast
+  /^255\\./,                                   // 255.255.255.255 limited broadcast
   /^240\./                                    // Reserved / Future use
 ];
 
