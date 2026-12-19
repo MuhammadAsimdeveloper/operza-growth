@@ -138,3 +138,55 @@ test('HubSpot CRM sync is a governed provider side effect requiring approval and
   assert.equal(invocation.providerKey, 'hubspot.crm');
   assert.equal(authorizeActionInvocation(invocation).code, 'APPROVAL_REQUIRED');
 });
+
+test('HubSpot CRM sync requires human approval but not communications opt-in consent', () => {
+  const node = {
+    id: 'node-hubspot',
+    type: 'hubspot_contact_sync',
+    config: {
+      connectionId: '22222222-2222-4222-8222-222222222222',
+      action: 'upsert_contact',
+      email: 'person@example.com'
+    }
+  };
+  const invocation = createActionInvocation({
+    ...base,
+    node,
+    input: node.config,
+    providerStatus: 'verified',
+    consent: false
+  });
+  assert.equal(invocation.consentRequired, false);
+  assert.equal(authorizeActionInvocation(invocation).code, 'APPROVAL_REQUIRED');
+
+  const approvalRequest = createApprovalRequest({
+    tenantId: invocation.tenantId,
+    workflowId: invocation.workflowId,
+    executionId: invocation.executionId,
+    nodeId: invocation.nodeId,
+    requestedByActorId: invocation.actorId,
+    actionHash: invocation.actionHash,
+    expiresAt: new Date(Date.now() + 60_000).toISOString()
+  });
+  const approvalEvidence = decideApproval({
+    request: approvalRequest,
+    tenantId: invocation.tenantId,
+    approvedByActorId: 'second-operator',
+    decision: 'approved'
+  });
+  const approvedInvocation = createActionInvocation({
+    ...base,
+    node,
+    input: node.config,
+    providerStatus: 'verified',
+    consent: false,
+    approvalEvidence
+  });
+  assert.equal(authorizeActionInvocation(approvedInvocation).decision, 'allow');
+});
+
+test('communication actions retain the authoritative consent requirement', () => {
+  const invocation = createActionInvocation({ ...base, consent: false, providerStatus: 'verified' });
+  assert.equal(invocation.consentRequired, true);
+  assert.equal(authorizeActionInvocation(invocation).code, 'CONSENT_REQUIRED');
+});
