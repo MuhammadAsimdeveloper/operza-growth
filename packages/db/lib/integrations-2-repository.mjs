@@ -118,6 +118,45 @@ export function createIntegrations2Repository() {
       return res.rows[0] ? normalizeConnectionRow(res.rows[0]) : null;
     },
 
+    async getContactLink(tx, { connectionId, localRecordId, externalRecordType = 'contact' }) {
+      const res = await tx.query(
+        `SELECT * FROM integration_contact_links
+         WHERE agency_id=$1 AND location_id=$2 AND connection_id=$3
+           AND local_record_id=$4 AND external_record_type=$5`,
+        [tx.agencyId, tx.locationId, connectionId, String(localRecordId), externalRecordType]
+      );
+      return res.rows[0] || null;
+    },
+
+    async upsertContactLink(tx, {
+      connectionId,
+      localRecordId,
+      externalRecordId,
+      externalRecordType = 'contact',
+      syncDirection = 'outbound',
+      syncStatus = 'synced',
+      metadata = {}
+    }) {
+      const res = await tx.query(
+        `INSERT INTO integration_contact_links (
+          id, agency_id, location_id, connection_id, local_record_id,
+          external_record_id, external_record_type, sync_direction,
+          sync_status, last_synced_at, metadata_json
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,now(),$10::jsonb)
+        ON CONFLICT (agency_id, location_id, connection_id, local_record_id, external_record_type)
+        DO UPDATE SET external_record_id=EXCLUDED.external_record_id,
+          sync_direction=EXCLUDED.sync_direction, sync_status=EXCLUDED.sync_status,
+          last_synced_at=now(), metadata_json=EXCLUDED.metadata_json, updated_at=now()
+        RETURNING *`,
+        [
+          randomUUID(), tx.agencyId, tx.locationId, connectionId,
+          String(localRecordId), String(externalRecordId), externalRecordType,
+          syncDirection, syncStatus, JSON.stringify(metadata)
+        ]
+      );
+      return res.rows[0];
+    },
+
     async recordWebhookEvent(tx, {
       connectionId = null,
       provider,
