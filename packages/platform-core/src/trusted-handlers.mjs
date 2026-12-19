@@ -291,17 +291,6 @@ export async function executeDurableProviderAction({
     });
 
     if (!structuredConsent) {
-      if (outboxRepo && pool) {
-        await outboxRepo.failActionReceipt({
-          tenantId,
-          locationId: locId,
-          actionHash,
-          claimToken,
-          errorCode: 'CONSENT_REQUIRED',
-          indeterminate: false,
-          outcomeDetails: { channel, contactId }
-        }).catch(() => {});
-      }
       throw new PermanentJobError(`Communication consent missing or revoked for contact ${contactId} on ${channel}`, 'CONSENT_REQUIRED');
     }
   }
@@ -309,7 +298,6 @@ export async function executeDurableProviderAction({
   // Pre-claim receipt before remote dispatch
   const capability = getProviderCapability(providerKey);
   const hasVerifiedIdempotency = capability?.safeRetryAfterAmbiguous === true;
-  let claimToken = null;
   if (outboxRepo && pool) {
     const claim = await outboxRepo.claimActionReceipt({
       tenantId,
