@@ -414,6 +414,10 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
     if (!requireTenantContext()) return true;
     if (!requirePerm('opportunities:write', ['opportunities:manage'])) return true;
     const body = await readBody(req);
+    if (body?.customValues !== undefined && !isPlainObject(body.customValues)) {
+      sendJson(res, 400, { error: 'customValues must be a plain object', code: 'INVALID_CUSTOM_VALUES' });
+      return true;
+    }
 
     // Defense-in-depth: strip forbidden client tenant & owner ID injection
     const actorUserId = actor?.user?.id || actor?.keyId || 'system';
@@ -632,6 +636,10 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
     if (!requireTenantContext()) return true;
     if (!requirePerm('opportunities:write', ['opportunities:manage'])) return true;
     const body = await readBody(req);
+    if (body?.customValues !== undefined && !isPlainObject(body.customValues)) {
+      sendJson(res, 400, { error: 'customValues must be a plain object', code: 'INVALID_CUSTOM_VALUES' });
+      return true;
+    }
 
     // Strip forbidden tenant injection and ID mutation
     delete body.id;
