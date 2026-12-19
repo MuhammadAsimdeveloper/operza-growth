@@ -8287,7 +8287,6 @@ const server = createServer(async (req, res) => {
       const events = Array.isArray(body.events) ? body.events.filter(event => typeof event === 'string') : [
         'contact.created', 'opportunity.stage_changed', 'form.submitted'
       ];
-      const suppliedSecret = typeof body.secret === 'string' ? body.secret.trim() : '';
 
       if (!targetUrl) {
         return sendJson(res, 400, { error: 'A webhook URL is required', code: 'INVALID_WEBHOOK_URL' });
@@ -8312,7 +8311,7 @@ const server = createServer(async (req, res) => {
         agencyId: agency.id,
         url: targetUrl,
         events,
-        secret: suppliedSecret || `whsec_${randomBytes(32).toString('hex')}`,
+        secret: `whsec_${randomBytes(32).toString('hex')}`,
         status: 'active',
         createdAt: new Date().toISOString()
       };
