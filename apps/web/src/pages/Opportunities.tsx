@@ -38,6 +38,7 @@ export default function Opportunities() {
       return rawPipelines.map((p: any) => ({
         id: p.id,
         name: p.name || 'Lead Pipeline',
+        status: p.status || 'active',
         stages: Array.isArray(p.stages) && p.stages.length > 0
           ? p.stages.map((s: any, i: number) =>
               typeof s === 'string'

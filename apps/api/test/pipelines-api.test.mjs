@@ -139,3 +139,73 @@ test('Pipelines API — HTTP contract, scope check & tenant isolation', async ()
   assert.equal(delEx.getResult().status, 200);
   assert.equal(delEx.getResult().body.success, true);
 });
+
+test('Pipelines API validates Blueprint rules and clamps stage win probability', async () => {
+  const agencyId = '11111111-1111-4111-8111-111111111111';
+  const locationId = '22222222-2222-4222-8222-222222222222';
+  const state = { records: { pipelines: [] } };
+  const baseCtx = {
+    state,
+    saveState: async () => {},
+    auditLog: () => {},
+    broadcast: () => {},
+    actor: { user: { id: 'user-1', role: 'owner' } },
+    agency: { id: agencyId },
+    activeLocation: { id: locationId },
+    pgPool: null
+  };
+
+  const invalid = createMockHttpExchange({
+    method: 'POST',
+    url: '/api/crm/pipelines',
+    body: {
+      name: 'Broken pipeline',
+      stages: [{
+        id: 'proposal',
+        name: 'Proposal',
+        transitionRules: { requiredFields: ['password'], checklist: [] }
+      }]
+    }
+  });
+  await handlePipelinesRoutes(invalid.req, invalid.res, {
+    ...baseCtx,
+    method: 'POST',
+    pathname: '/api/crm/pipelines',
+    readBody: invalid.readBody,
+    sendJson: invalid.sendJson
+  });
+  assert.equal(invalid.getResult().status, 400);
+  assert.equal(invalid.getResult().body.code, 'PIPELINE_STAGE_RULES_INVALID');
+  assert.equal(state.records.pipelines.length, 0);
+
+  const valid = createMockHttpExchange({
+    method: 'POST',
+    url: '/api/crm/pipelines',
+    body: {
+      name: 'Sales Blueprint',
+      stages: [{
+        id: 'proposal',
+        name: 'Proposal',
+        probability: 125,
+        transitionRules: {
+          requiredFields: ['contactId'],
+          checklist: [{ id: 'discovery', title: 'Discovery completed' }]
+        }
+      }]
+    }
+  });
+  await handlePipelinesRoutes(valid.req, valid.res, {
+    ...baseCtx,
+    method: 'POST',
+    pathname: '/api/crm/pipelines',
+    readBody: valid.readBody,
+    sendJson: valid.sendJson
+  });
+  const result = valid.getResult();
+  assert.equal(result.status, 201);
+  assert.equal(result.body.stages[0].probability, 100);
+  assert.deepEqual(result.body.stages[0].transitionRules, {
+    requiredFields: ['contactId'],
+    checklist: [{ id: 'discovery', title: 'Discovery completed', required: true }]
+  });
+});
