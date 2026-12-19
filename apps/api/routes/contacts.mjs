@@ -601,6 +601,17 @@ export async function handleContactsRoutes(req, res, ctx) {
         });
       }
 
+      for (const link of (state.records.integrationContactLinks || [])) {
+        if (link.localRecordId !== contactId || link.agencyId !== agency.id || link.locationId !== activeLocation.id) continue;
+        timeline.push({
+          type: 'integration',
+          date: link.lastSyncedAt || link.updatedAt,
+          detail: `Synced to external ${link.externalRecordType || 'CRM record'} (${link.syncStatus || 'synced'})`,
+          recordId: link.externalRecordId,
+          metadata: { connectionId: link.connectionId, externalRecordId: link.externalRecordId, direction: link.syncDirection }
+        });
+      }
+
       for (const run of [...(state.records.workflowExecutions || []), ...(state.records.workflowRuns || [])]) {
         const context = run.triggerContext || run.trigger_context || {};
         const runContactId = context.contactId || context.contact?.id || context.contact?.contactId;

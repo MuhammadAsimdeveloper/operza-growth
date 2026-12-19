@@ -540,6 +540,28 @@ export function createContactsRepository() {
         });
       }
 
+      const integrationLinks = await tx.query(`
+        SELECT id, connection_id, external_record_id, external_record_type,
+               sync_status, sync_direction, last_synced_at
+        FROM integration_contact_links
+        WHERE agency_id=$1 AND location_id=$2 AND local_record_id=$3
+        ORDER BY last_synced_at DESC LIMIT 50
+      `, [tx.agencyId, tx.locationId, contactId]).catch(() => ({ rows: [] }));
+      for (const link of (integrationLinks.rows || [])) {
+        events.push({
+          type: 'integration',
+          date: link.last_synced_at,
+          detail: `Synced to external ${link.external_record_type || 'CRM record'} (${link.sync_status})`,
+          recordId: link.external_record_id,
+          metadata: {
+            connectionId: link.connection_id,
+            externalRecordId: link.external_record_id,
+            direction: link.sync_direction,
+            syncStatus: link.sync_status
+          }
+        });
+      }
+
       const workflowLogs = await tx.query(`
         SELECT id, execution_id, event_type, message, correlation_id, created_at
         FROM workflow_execution_logs

@@ -388,6 +388,8 @@ export default function ContactDetail() {
                               ? 'calendar'
                               : evt.type === 'workflow'
                               ? 'zap'
+                              : evt.type === 'integration'
+                              ? 'plug'
                               : evt.type === 'contact_created'
                               ? 'users'
                               : evt.type === 'audit'
