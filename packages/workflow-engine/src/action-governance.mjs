@@ -39,6 +39,7 @@ const DEFINITIONS = [
   ['sub_workflow', 'automation.sub_workflow.invoke', 'write', 'none', null],
   ['zapier', 'automation.zapier.dispatch', 'external_side_effect', 'none', 'zapier'],
   ['zapier_webhook', 'automation.zapier.dispatch', 'external_side_effect', 'none', 'zapier'],
+  ['hubspot_contact_sync', 'integration.hubspot.contact.sync', 'external_side_effect', 'human', 'hubspot.crm'],
   ['condition', 'flow.condition.evaluate', 'read', 'none', null],
   ['approval_gate', 'flow.approval.gate', 'write', 'human', null],
   ['math', 'flow.math.calculate', 'read', 'none', null],

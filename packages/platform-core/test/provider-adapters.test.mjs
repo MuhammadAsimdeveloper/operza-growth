@@ -149,7 +149,7 @@ test('HubSpot finds an existing contact by email using a bounded CRM search', as
   });
   assert.equal(result.ok, true);
   assert.equal(result.providerRecordId, '12345');
-  assert.equal(seen.url, 'https://api.hubapi.com/crm/objects/2026-09/0-1/search');
+  assert.equal(seen.url, 'https://api.hubapi.com/crm/objects/2026-09/contacts/search');
   assert.match(seen.options.body, /ava@example.com/);
 });
 
@@ -203,3 +203,17 @@ test('HubSpot rejects invalid operations and never reports success without a pro
   assert.equal(failed.code, 'HUBSPOT_RECEIPT_MISSING');
 });
 
+test('HubSpot contact lookup uses the documented date-versioned contacts search route', async () => {
+  let requestedUrl = '';
+  const result = await hubspotCrmAdapter.dispatch({
+    secret: 'hs_service_key_test_12345678901234567890',
+    payload: { action: 'find_contact', email: 'ava@example.com' },
+    fetchFn: async (url) => {
+      requestedUrl = url;
+      return response(200, { results: [] });
+    }
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.found, false);
+  assert.equal(requestedUrl, 'https://api.hubapi.com/crm/objects/2026-09/contacts/search');
+});

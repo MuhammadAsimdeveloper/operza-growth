@@ -4,6 +4,8 @@ import { getWorkflowActionDefinition, computeActionHash, approvalEvidenceIsValid
 import { walkGraph } from '../../workflow-engine/src/engine.mjs';
 import { createProviderAdapterRegistry, getProviderCapability } from './provider-adapters.mjs';
 import { createWorkflowOutboxRepository } from '../../db/lib/outbox-repository.mjs';
+import { createIntegrations2Repository } from '../../db/lib/integrations-2-repository.mjs';
+import { runInTenantTx } from '../../db/lib/tenant-tx.mjs';
 
 function sha256(data) {
   return crypto.createHash('sha256').update(JSON.stringify(data)).digest('hex');
@@ -195,6 +197,8 @@ export async function executeAtomicCrmAction({
   }
 }
 
+const integrationsRepo = createIntegrations2Repository();
+
 export async function executeDurableProviderAction({
   pool,
   outboxRepo,
@@ -267,14 +271,51 @@ export async function executeDurableProviderAction({
     }
   }
 
-  // Resolve provider secret if needed
+  // A workflow node identifies a tenant-owned connection by ID only. The worker
+  // resolves its private vault reference after checking active status and provider
+  // match inside a TenantTx; the vault reference never enters workflow JSON/logs.
+  const connectionId = invocation.input?.connectionId || node?.config?.connectionId || null;
   let secret = invocation.secret;
-  if (!secret && secretResolver) {
+  let providerConfig = node?.config || {};
+  if (connectionId) {
+    if (!pool || !secretResolver) {
+      throw new PermanentJobError('A PostgreSQL-backed integration connection is required', 'CONNECTION_STORAGE_REQUIRED');
+    }
+    const connection = await runInTenantTx(pool, {
+      agencyId: tenantId,
+      locationId: locId,
+      actorId: workerId || 'workflow_worker'
+    }, tx => integrationsRepo.getConnectionForVerification(tx, connectionId));
+    if (!connection) {
+      throw new PermanentJobError('Integration connection not found in the active tenant location', 'CONNECTION_NOT_FOUND');
+    }
+    if (connection.status !== 'active') {
+      throw new PermanentJobError('Integration connection is not active', 'CONNECTION_NOT_ACTIVE');
+    }
+    if (connection.provider !== providerKey) {
+      throw new PermanentJobError('Integration connection provider does not match the workflow action', 'PROVIDER_CONNECTION_MISMATCH');
+    }
+    if (!connection.vaultSecretRef) {
+      throw new PermanentJobError('Integration connection has no encrypted credential reference', 'PROVIDER_CREDENTIAL_MISSING');
+    }
+    secret = await secretResolver.resolve(connection.vaultSecretRef).catch(() => null);
+    if (!secret) {
+      throw new PermanentJobError('Integration provider credential is unavailable', 'PROVIDER_CREDENTIAL_MISSING');
+    }
+    providerConfig = { ...(connection.config || {}), ...(node?.config?.providerConfig || {}) };
+  } else if (!secret && secretResolver) {
     secret = await secretResolver.resolve(invocation.secretRef || `tenant_${tenantId}_${providerKey}`).catch(() => null);
   }
+  if (!secret) {
+    throw new PermanentJobError('Provider credential is unavailable', 'PROVIDER_CREDENTIAL_MISSING');
+  }
 
-  // Verify authoritative consent
-  const channel = adapter.channel || (providerKey.startsWith('email') ? 'email' : (providerKey.startsWith('sms') ? 'sms' : (providerKey.startsWith('whatsapp') ? 'whatsapp' : null)));
+  // Consent is required only for outbound communication channels. CRM record
+  // synchronization is not a message and must not be misclassified as WhatsApp.
+  const communicationChannel = ['email', 'sms', 'whatsapp'].includes(adapter.channel)
+    ? adapter.channel
+    : (providerKey.startsWith('email') ? 'email' : (providerKey.startsWith('sms') ? 'sms' : (providerKey.startsWith('whatsapp') ? 'whatsapp' : null)));
+  const channel = communicationChannel;
   let structuredConsent = null;
   if (channel) {
     const contactId = context?.contactId || context?.contact?.id || context?.to || context?.phone || context?.email;
@@ -309,10 +350,11 @@ export async function executeDurableProviderAction({
   let dispatchRes;
   let dispatchErr = null;
   try {
+    const { connectionId: _connectionId, ...providerInput } = invocation.input || {};
     dispatchRes = await adapter.dispatch({
       secret,
-      config: node.config,
-      payload: context,
+      config: providerConfig,
+      payload: { ...(context || {}), ...providerInput },
       consent: structuredConsent,
       tenantId,
       locationId: locId,
@@ -912,6 +954,32 @@ export function createTrustedWorkerHandlers({
       });
 
       // 2. Build Execution Dependencies & Provider Executor
+      const workflowProviderStatuses = { ...(payload.providerStatuses || {}) };
+      const hubspotNodes = (flow.nodes || []).filter(node =>
+        getWorkflowActionDefinition(node.type)?.providerKey === 'hubspot.crm'
+      );
+      if (hubspotNodes.length > 0) {
+        const connectionIds = [...new Set(hubspotNodes.map(node =>
+          node?.config?.connectionId || null
+        ))];
+        const allConnectionsActive = Boolean(pool) && connectionIds.every(id => typeof id === 'string' && id.length > 0);
+        let allVerified = allConnectionsActive;
+        if (allVerified) {
+          for (const connectionId of connectionIds) {
+            const connection = await runInTenantTx(pool, {
+              agencyId: tenantId,
+              locationId: locationId || tenantId,
+              actorId: effectiveActorId
+            }, tx => integrationsRepo.getConnectionForVerification(tx, connectionId));
+            if (!connection || connection.status !== 'active' || connection.provider !== 'hubspot.crm') {
+              allVerified = false;
+              break;
+            }
+          }
+        }
+        workflowProviderStatuses['hubspot.crm'] = allVerified ? 'verified' : 'unconfigured';
+      }
+
       const deps = {
         execution: {
           id: executionId,
@@ -920,6 +988,7 @@ export function createTrustedWorkerHandlers({
           workflowId,
           actorId: effectiveActorId,
           mode,
+          providerStatuses: workflowProviderStatuses,
           consent: typeof payload.consent === 'object' && payload.consent?.status === 'granted',
           approvedNodeId: payload.approvedNodeId || null,
           approvalEvidence: payload.approvalEvidence || null

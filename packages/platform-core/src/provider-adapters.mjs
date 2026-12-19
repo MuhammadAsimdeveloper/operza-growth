@@ -387,7 +387,7 @@ export const hubspotCrmAdapter = Object.freeze({
     }
 
     try {
-      const search = await request(fetchFn, 'https://api.hubapi.com/crm/objects/2026-09/0-1/search', {
+      const search = await request(fetchFn, 'https://api.hubapi.com/crm/objects/2026-09/contacts/search', {
         method: 'POST',
         headers: { ...bearer(secret), 'Content-Type': 'application/json' },
         body: JSON.stringify({

@@ -109,3 +109,32 @@ test('workflow audit rejects tenant mismatches and secret-shaped workflow config
   assert.ok(audit.findings.some(item => item.code === 'TENANT_MISMATCH'));
   assert.ok(audit.findings.some(item => item.code === 'SECRET_LIKE_FIELD'));
 });
+
+test('HubSpot CRM sync is a governed provider side effect requiring approval and an explicit connection', () => {
+  const definition = getWorkflowActionDefinition('hubspot_contact_sync');
+  assert.equal(definition.id, 'integration.hubspot.contact.sync');
+  assert.equal(definition.risk, 'external_side_effect');
+  assert.equal(definition.providerKey, 'hubspot.crm');
+  assert.equal(definition.approval, 'human');
+
+  const invocation = createActionInvocation({
+    ...base,
+    node: {
+      id: 'node-hubspot',
+      type: 'hubspot_contact_sync',
+      config: {
+        connectionId: '22222222-2222-4222-8222-222222222222',
+        action: 'upsert_contact',
+        email: 'ava@example.com'
+      }
+    },
+    input: {
+      connectionId: '22222222-2222-4222-8222-222222222222',
+      action: 'upsert_contact',
+      email: 'ava@example.com'
+    },
+    providerStatus: 'verified'
+  });
+  assert.equal(invocation.providerKey, 'hubspot.crm');
+  assert.equal(authorizeActionInvocation(invocation).code, 'APPROVAL_REQUIRED');
+});
