@@ -45,6 +45,7 @@ test('isPrivateIpAddress: identifies and blocks RFC 1918, loopbacks, link-local,
   assert.equal(isPrivateIpAddress('2001:0::1'), true);
   assert.equal(isPrivateIpAddress('2001:db8::1'), true);
   assert.equal(isPrivateIpAddress('2002:7f00:1::1'), true);
+  assert.equal(isPrivateIpAddress('3fff::1'), true);
 
   // Public IP addresses (should return false)
   assert.equal(isPrivateIpAddress('8.8.8.8'), false);
