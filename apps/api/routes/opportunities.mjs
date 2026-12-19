@@ -144,7 +144,7 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
         && item.agencyId === agency?.id
         && (!item.locationId || item.locationId === activeLocation?.id)
     ) || null;
-    return { pipeline, lookupRequired: Boolean(pipeline) };
+    return { pipeline, lookupRequired: Boolean(pipeline) || UUID_PATTERN.test(String(pipelineId)) };
   }
 
   async function checkOppAccess(perm, resource) {
@@ -408,6 +408,7 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
     delete body.agency_id;
     delete body.location_id;
     delete body.createdBy;
+    delete body.id;
     const policyCtx = await getPolicyContext();
     const scopeCheck = evaluateDataAccess({ actor: policyActor, permission: 'opportunities:write', module: 'crm', policies: policyCtx.policies, teamIds: policyCtx.teamIds, locationId: activeLocation?.id });
     if (scopeCheck.effectiveScope !== 'agency') {
@@ -452,6 +453,61 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
     }
     if (body.pipeline && !body.pipelineId) {
       body.pipelineId = body.pipeline;
+    }
+
+    // A caller must not bypass Blueprint requirements by creating a deal
+    // directly in a later configured stage instead of progressing through it.
+    const initialPipelineId = body.pipelineId || body.pipeline;
+    const initialStageId = body.stageId || body.stage;
+    if (initialPipelineId && initialStageId) {
+      const { pipeline, lookupRequired } = await findConfiguredPipeline(initialPipelineId);
+      if (lookupRequired && !pipeline) {
+        sendJson(res, 404, { error: 'Destination pipeline not found in this location', code: 'PIPELINE_NOT_FOUND' });
+        return true;
+      }
+      if (pipeline?.status === 'archived') {
+        sendJson(res, 409, { error: 'An archived pipeline cannot receive opportunities', code: 'PIPELINE_ARCHIVED' });
+        return true;
+      }
+      if (pipeline) {
+        const targetStage = (pipeline.stages || []).find(stage =>
+          String(typeof stage === 'string' ? stage : (stage.id || stage.name)) === String(initialStageId)
+        );
+        if (!targetStage) {
+          sendJson(res, 422, { error: 'Destination stage does not belong to this pipeline', code: 'PIPELINE_STAGE_NOT_FOUND' });
+          return true;
+        }
+        if (typeof targetStage === 'object' && targetStage.status === 'archived') {
+          sendJson(res, 409, { error: 'An archived pipeline stage cannot receive opportunities', code: 'PIPELINE_STAGE_ARCHIVED' });
+          return true;
+        }
+        const gate = evaluateStageTransition({
+          opportunity: { ...body, customValues: isPlainObject(body.customValues) ? body.customValues : {} },
+          transitionRules: typeof targetStage === 'string' ? {} : targetStage.transitionRules,
+          completedChecklist: body.completedChecklist
+        });
+        if (!gate.allowed) {
+          sendJson(res, 409, {
+            error: 'Complete the required fields and checklist before creating an opportunity in this stage.',
+            code: 'PIPELINE_STAGE_REQUIREMENTS_NOT_MET',
+            details: {
+              pipelineId: initialPipelineId,
+              stageId: initialStageId,
+              stageName: typeof targetStage === 'string' ? targetStage : targetStage.name,
+              missingFields: gate.missingFields,
+              missingChecklist: gate.missingChecklist,
+              requiredFields: gate.rules.requiredFields
+            }
+          });
+          return true;
+        }
+        body.customValues = mergeStageTransitionEvidence({}, body, gate, {
+          actorId: tenantCtx.actorId,
+          fromStageId: null,
+          toStageId: initialStageId
+        });
+      }
+      delete body.completedChecklist;
     }
 
     if (pgPool) {
@@ -598,6 +654,10 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
             sendJson(res, 404, { error: 'Destination pipeline not found in this location', code: 'PIPELINE_NOT_FOUND' });
             return true;
           }
+          if (pipeline?.status === 'archived') {
+            sendJson(res, 409, { error: 'An archived pipeline cannot receive opportunities', code: 'PIPELINE_ARCHIVED' });
+            return true;
+          }
           if (pipeline) {
             const targetStage = (pipeline.stages || []).find(stage =>
               String(typeof stage === 'string' ? stage : (stage.id || stage.name)) === String(targetStageId)
@@ -711,6 +771,10 @@ export async function handleOpportunitiesRoutes(req, res, ctx) {
 
     if (stageChanged) {
       const { pipeline, lookupRequired } = await findConfiguredPipeline(targetPipelineId);
+      if (pipeline?.status === 'archived') {
+        sendJson(res, 409, { error: 'An archived pipeline cannot receive opportunities', code: 'PIPELINE_ARCHIVED' });
+        return true;
+      }
       if (pipeline) {
         const targetStage = (pipeline.stages || []).find(stage =>
           String(typeof stage === 'string' ? stage : (stage.id || stage.name)) === String(targetStageId)
