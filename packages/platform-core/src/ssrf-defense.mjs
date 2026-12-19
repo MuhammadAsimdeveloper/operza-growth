@@ -19,6 +19,9 @@ const PRIVATE_IPV4_PATTERNS = [
   /^172\.(1[6-9]|2[0-9]|3[0-1])\./,          // 172.16.0.0/12 Private network
   /^192\.168\./,                              // 192.168.0.0/16 Private network
   /^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\./, // 100.64.0.0/10 Shared address space / CGNAT
+  /^192\.0\.0\./,                             // 192.0.0.0/24 IANA special-purpose
+  /^192\.88\.99\./,                           // 192.88.99.0/24 deprecated 6to4 relay
+  /^198\.(18|19)\./,                             // 198.18.0.0/15 benchmarking
   /^192\.0\.2\./,                             // TEST-NET-1
   /^198\.51\.100\./,                          // TEST-NET-2
   /^203\.0\.113\./,                           // TEST-NET-3
@@ -89,6 +92,14 @@ export function isPrivateIpAddress(ip) {
       const low = segments[7];
       const mappedIpv4 = `${high >> 8}.${high & 0xff}.${low >> 8}.${low & 0xff}`;
       return isPrivateIpAddress(mappedIpv4);
+    }
+
+    // Only globally-routable unicast IPv6 is eligible for outbound webhook use.
+    // This excludes NAT64, 6to4, Teredo, documentation and non-global prefixes.
+    if (!segments || segments[0] < 0x2000 || segments[0] > 0x3fff) return true;
+    if (segments[0] === 0x2002) return true; // 6to4
+    if (segments[0] === 0x2001 && (segments[1] <= 0x01ff || segments[1] === 0x0db8)) {
+      return true; // IETF protocol assignments and documentation prefix
     }
   }
 
