@@ -213,6 +213,12 @@ export async function handleSalesCadenceRoutes(req, res, ctx) {
       sendJson(res, 400, { error: 'contactId is required', code: 'CONTACT_REQUIRED' });
       return true;
     }
+    const requestedStart = body.startAt ? new Date(body.startAt) : new Date();
+    if (!Number.isFinite(requestedStart.getTime())) {
+      sendJson(res, 400, { error: 'startAt must be a valid date', code: 'INVALID_CADENCE_START_DATE' });
+      return true;
+    }
+    const startAt = requestedStart.toISOString();
     if (pgPool) {
       try {
         const result = await runInTenantTx(pgPool, tenantCtx, async tx => {
@@ -231,7 +237,7 @@ export async function handleSalesCadenceRoutes(req, res, ctx) {
           return cadencesRepo.createEnrollment(tx, {
             cadenceId, contact, opportunityId,
             assignedTo: body.assignedTo || null,
-            startAt: body.startAt || new Date().toISOString(),
+            startAt,
             enrolledBy: actorId
           });
         });
@@ -274,7 +280,6 @@ export async function handleSalesCadenceRoutes(req, res, ctx) {
     if (duplicate) { sendJson(res, 409, { error: 'This contact is already actively enrolled in this cadence', code: 'CADENCE_ALREADY_ENROLLED' }); return true; }
 
     const enrollmentId = randomUUID();
-    const startAt = body.startAt || new Date().toISOString();
     const plan = buildCadenceTaskPlan({
       cadence, enrollmentId, contact, opportunityId: body.opportunityId || null,
       assignedTo: body.assignedTo || actorId, startAt

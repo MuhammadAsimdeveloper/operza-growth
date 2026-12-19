@@ -210,3 +210,26 @@ test('Sales Cadences API activates a draft and rejects unknown cadence IDs', asy
   });
   assert.equal(unknown.getResult().statusCode, 404);
 });
+
+test('Sales Cadences rejects an invalid enrollment start date before creating tasks', async () => {
+  const { ctx, state } = makeContext();
+  state.records.salesCadences.push({
+    id: 'cadence-1', agencyId: 'agency-1', locationId: 'loc-1',
+    name: 'Follow-up', description: '', status: 'active',
+    steps: [{ id: 'call-1', type: 'call', title: 'Call', delayDays: 0 }],
+    exitConditions: { onReply: true, onAppointmentBooked: true, onDealClosed: true, onOptOut: true }
+  });
+  const invalid = exchange({
+    method: 'POST',
+    pathname: '/api/crm/cadences/cadence-1/enrollments',
+    body: { contactId: 'contact-1', startAt: 'not-a-date' }
+  });
+  await handleSalesCadenceRoutes(invalid.req, invalid.res, {
+    ...ctx, pathname: '/api/crm/cadences/cadence-1/enrollments', method: 'POST',
+    readBody: invalid.readBody, sendJson: invalid.sendJson
+  });
+  assert.equal(invalid.getResult().statusCode, 400);
+  assert.equal(invalid.getResult().body.code, 'INVALID_CADENCE_START_DATE');
+  assert.equal(state.records.salesCadenceEnrollments.length, 0);
+  assert.equal(state.records.tasks.length, 0);
+});
