@@ -107,7 +107,7 @@ export function IntegrationsHub2Panel() {
   const connectHubSpot = async () => {
     const token = connectCredential.trim();
     if (!token) {
-      setConnectError('A HubSpot private app token is required.');
+      setConnectError('A HubSpot Service Key is required.');
       return;
     }
     setConnectBusy(true);
@@ -134,7 +134,7 @@ export function IntegrationsHub2Panel() {
       await queryClient.invalidateQueries({ queryKey: ['integrations', 'v2'] });
     } catch (err: any) {
       setConnectCredential('');
-      setConnectError(err?.message || 'Could not connect HubSpot. Check the private app token and permissions.');
+      setConnectError(err?.message || 'Could not connect HubSpot. Check the Service Key and permissions.');
       await queryClient.invalidateQueries({ queryKey: ['integrations', 'v2'] });
     } finally {
       setConnectBusy(false);
@@ -299,16 +299,16 @@ export function IntegrationsHub2Panel() {
             <input className="input" value={connectAccountLabel} onChange={event => setConnectAccountLabel(event.target.value)} placeholder="HubSpot CRM" />
           </div>
           <div className="field">
-            <label>HubSpot private app access token</label>
+            <label>HubSpot Service Key</label>
             <input
               className="input"
               type="password"
               autoComplete="new-password"
               value={connectCredential}
               onChange={event => setConnectCredential(event.target.value)}
-              placeholder="pat-…"
+              placeholder="Paste your HubSpot Service Key"
             />
-            <div className="hint">The token is sent to Operza once, stored in the encrypted server-side vault, and cleared from this form. Grant only the CRM contact read/write scopes needed by the connector.</div>
+            <div className="hint">The token is sent to Operza once, stored in the encrypted server-side vault, and cleared from this form. Create it under Settings → Integrations → Service Keys. Grant only CRM contact read/write scopes. Service Keys support this data-sync connector; HubSpot webhooks require a different project-based app.</div>
           </div>
           {connectError && <div role="alert" className="hint" style={{ color: 'var(--danger, #dc2626)' }}>{connectError}</div>}
         </Modal>

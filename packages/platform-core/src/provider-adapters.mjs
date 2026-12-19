@@ -343,11 +343,11 @@ export const hubspotCrmAdapter = Object.freeze({
   providerKey: 'hubspot.crm',
   channel: 'crm',
   async verify({ secret, fetchFn = globalThis.fetch } = {}) {
-    if (typeof secret !== 'string' || !/^pat-[A-Za-z0-9-]{20,}$/.test(secret)) {
+    if (typeof secret !== 'string' || !(typeof secret === 'string' && secret.trim().length >= 12 && secret.length <= 8192)) {
       return { verified: false, code: 'INVALID_CREDENTIAL_FORMAT' };
     }
     try {
-      const res = await request(fetchFn, 'https://api.hubapi.com/crm/v3/objects/contacts?limit=1', {
+      const res = await request(fetchFn, 'https://api.hubapi.com/crm/objects/2026-09/0-1?limit=1', {
         method: 'GET',
         headers: bearer(secret)
       });
@@ -360,7 +360,7 @@ export const hubspotCrmAdapter = Object.freeze({
     }
   },
   async dispatch({ secret, payload = {}, signal, fetchFn = globalThis.fetch } = {}) {
-    if (typeof secret !== 'string' || !/^pat-[A-Za-z0-9-]{20,}$/.test(secret)) {
+    if (typeof secret !== 'string' || !(typeof secret === 'string' && secret.trim().length >= 12 && secret.length <= 8192)) {
       return failure('INVALID_CREDENTIAL_FORMAT', 0, false);
     }
     const action = payload.action || payload.operation;
@@ -387,7 +387,7 @@ export const hubspotCrmAdapter = Object.freeze({
     }
 
     try {
-      const search = await request(fetchFn, 'https://api.hubapi.com/crm/v3/objects/contacts/search', {
+      const search = await request(fetchFn, 'https://api.hubapi.com/crm/objects/2026-09/0-1/search', {
         method: 'POST',
         headers: { ...bearer(secret), 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -424,8 +424,8 @@ export const hubspotCrmAdapter = Object.freeze({
       }
 
       const writeUrl = existing
-        ? 'https://api.hubapi.com/crm/v3/objects/contacts/' + encodeURIComponent(existing.id)
-        : 'https://api.hubapi.com/crm/v3/objects/contacts';
+        ? 'https://api.hubapi.com/crm/objects/2026-09/0-1/' + encodeURIComponent(existing.id)
+        : 'https://api.hubapi.com/crm/objects/2026-09/0-1';
       const write = await request(fetchFn, writeUrl, {
         method: existing ? 'PATCH' : 'POST',
         headers: { ...bearer(secret), 'Content-Type': 'application/json' },
